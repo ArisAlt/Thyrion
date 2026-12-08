@@ -212,6 +212,7 @@ export const App: React.FC = () => {
         syncChannel: t.syncChannel,
         status: opensAtStartup(t.protocol) ? 'live' : 'disconnected',
         ...(opensAtStartup(t.protocol) ? {} : { deferConnect: true }),
+        restoredAtStartup: true,
         freeTypeMode: false,
         activeHighlighting: true,
         hostname: t.hostname,

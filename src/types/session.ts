@@ -43,6 +43,9 @@ export interface TerminalTab {
   /** Brought back at startup without connecting (a serial line: see
    *  layoutPersistence.opensAtStartup); connects when the user asks. */
   deferConnect?: boolean;
+  /** Brought back from the saved layout at startup, not opened by the user
+   *  just now: it doesn't take the keyboard from a field being typed in. */
+  restoredAtStartup?: boolean;
 }
 
 export interface TunnelEntry {

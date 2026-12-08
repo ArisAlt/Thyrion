@@ -497,8 +497,11 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     // A freshly connected session needs keyboard focus immediately -- the
     // user is about to be looking at a host-key or password prompt and
     // should be able to just start typing, not have to click into the
-    // terminal first.
-    term.focus();
+    // terminal first. A tab brought back at startup doesn't take it from
+    // something already being typed into: on Windows the restored tabs
+    // can mount a moment after the window shows, and took the keyboard
+    // from the session list's search box, which folded the list away.
+    if (!tab.restoredAtStartup || shouldTakeHoverFocus(0, document.activeElement, false)) term.focus();
 
     terminalRef.current = term;
     fitAddonRef.current = fitAddon;
