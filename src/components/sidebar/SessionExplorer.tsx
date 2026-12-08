@@ -25,6 +25,7 @@ import {
   Play,
   Copy,
   ArrowDownAZ,
+  Pin,
 } from 'lucide-react';
 import {
   getUserFolders,
@@ -71,6 +72,12 @@ interface SessionExplorerProps {
   onMoveToFolder: (session: PuttySession, folder: string) => void;
   /** Reload sessions after a folder rename or move rewrote them. */
   onFoldersChanged?: () => void | Promise<void>;
+  /** Pinned beside the terminals, or auto-hide (SidebarDock). With
+   *  onTogglePin, the header shows SecureCRT's pin. */
+  pinned?: boolean;
+  onTogglePin?: () => void;
+  /** Opens a folded list before its search box takes the focus. */
+  onRevealSearch?: () => void;
 }
 
 type Dragging =
@@ -114,6 +121,9 @@ export const SessionExplorer: React.FC<SessionExplorerProps> = ({
   onEditSession,
   onMoveToFolder,
   onFoldersChanged,
+  pinned = true,
+  onTogglePin,
+  onRevealSearch,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>(getCollapsedFolders);
@@ -175,18 +185,24 @@ export const SessionExplorer: React.FC<SessionExplorerProps> = ({
   // Ctrl+Shift+O: jump to the session search from anywhere, even a focused
   // terminal. Bare Ctrl+letters belong to the shell (Ctrl+K kills the line);
   // Ctrl+Shift is where terminal emulators keep their own shortcuts.
+  // A folded list opens over the terminals first: a hidden box can't focus.
+  const revealRef = React.useRef(onRevealSearch);
+  revealRef.current = onRevealSearch;
   React.useEffect(() => {
+    const focusSearch = () => {
+      revealRef.current?.();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
     const onKey = (e: KeyboardEvent) => {
       // e.code: the key's position, so a Greek layout ("ο") still matches.
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyO') {
         e.preventDefault();
         e.stopPropagation();
-        searchRef.current?.focus();
-        searchRef.current?.select();
+        focusSearch();
       }
     };
     // The empty workspace's "Open a session" button asks for the same.
-    const focusSearch = () => { searchRef.current?.focus(); searchRef.current?.select(); };
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('plinky:focus-session-search', focusSearch);
     return () => {
@@ -799,6 +815,19 @@ export const SessionExplorer: React.FC<SessionExplorerProps> = ({
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
+          {onTogglePin && (
+            // SecureCRT's pushpin: upright while pinned, on its side when the
+            // list hides itself.
+            <button
+              onClick={onTogglePin}
+              title={pinned ? 'Auto-hide: fold the list to the left edge (Ctrl+Shift+S)' : 'Pin the list open beside the terminals (Ctrl+Shift+S)'}
+              aria-label="Pin session list"
+              aria-pressed={pinned}
+              className={`p-1 rounded hover:text-sky-300 hover:bg-plinky-800 transition shrink-0 ${pinned ? 'text-slate-400' : 'text-sky-400'}`}
+            >
+              <Pin className={`w-3.5 h-3.5 transition-transform ${pinned ? '' : 'rotate-90'}`} />
+            </button>
+          )}
         </div>
       </div>
 
