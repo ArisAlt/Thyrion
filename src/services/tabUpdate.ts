@@ -20,7 +20,7 @@ export function withTabUpdate(tabs: TerminalTab[], tabId: string, updates: Parti
 }
 
 /** What a tab takes from its saved session: where it connects, as whom. */
-export type TabTarget = Pick<TerminalTab, 'hostname' | 'port' | 'username' | 'vaultKey'>;
+export type TabTarget = Pick<TerminalTab, 'hostname' | 'port' | 'username' | 'vaultKey' | 'protocol'>;
 
 export function tabTargetOf(session: PuttySession): TabTarget {
   const serial = session.protocol === 'Serial';
@@ -30,7 +30,15 @@ export function tabTargetOf(session: PuttySession): TabTarget {
     port: serial ? 0 : session.port || session.port_number || 22,
     username: session.username || session.user_name || undefined,
     vaultKey: session.extra?.PlinkyVaultKey,
+    protocol: session.protocol,
   };
+}
+
+/** Whether two names are the same saved session. Without case: Windows
+ *  keeps sessions in the registry, where Router and router are one key, and
+ *  the session editor refuses names that differ only in case everywhere. */
+export function sameSessionName(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
 }
 
 /**
@@ -39,5 +47,5 @@ export function tabTargetOf(session: PuttySession): TabTarget {
  * The same list (and the same tabs) where nothing changes.
  */
 export function withSessionTarget(tabs: TerminalTab[], name: string, target: TabTarget): TerminalTab[] {
-  return tabs.reduce((list, t) => (t.sessionName === name ? withTabUpdate(list, t.id, target) : list), tabs);
+  return tabs.reduce((list, t) => (sameSessionName(t.sessionName, name) ? withTabUpdate(list, t.id, target) : list), tabs);
 }

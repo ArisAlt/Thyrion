@@ -365,7 +365,6 @@ export const App: React.FC = () => {
       freeTypeMode: false,
       activeHighlighting: true,
       ...tabTargetOf(session),
-      protocol: session.protocol,
     };
 
     setTabs(prev => [...prev, newTab]);

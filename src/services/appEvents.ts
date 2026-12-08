@@ -1,3 +1,5 @@
+import type { Protocol } from '../types/session';
+
 /**
  * Window events between parts of the UI that don't share state.
  */
@@ -19,6 +21,8 @@ export interface SessionSavedDetail {
   autoEnable?: boolean;
   /** The session's own colour scheme and font, over Settings' defaults. */
   look?: SessionLook;
+  /** Its protocol now: an open tab of another protocol reconnects. */
+  protocol?: Protocol;
 }
 
 /** A saved session's own appearance (Change Session Settings > Appearance);

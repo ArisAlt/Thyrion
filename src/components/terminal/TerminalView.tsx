@@ -47,6 +47,7 @@ import { KeywordHighlighter, highlightPacer } from '../../services/keywordHighli
 import { shouldTakeHoverFocus } from '../../services/hoverFocus';
 import { useBroadcastGlow, glowColor } from '../../services/broadcast';
 import { SESSION_SAVED_EVENT, SessionSavedDetail, SessionLook, sessionLookFrom, pasteLineDelayFrom } from '../../services/appEvents';
+import { sameSessionName } from '../../services/tabUpdate';
 import { useTerminalTheme, findTerminalTheme } from '../../themes/terminalThemes';
 import { useScrollback } from '../../services/scrollback';
 import { startGpuRenderer, useGpuRendering } from '../../services/renderer';
@@ -146,6 +147,9 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   // terminal (which the terminal's effect would do if it watched them).
   const tabRef = useRef(tab);
   tabRef.current = tab;
+  // The protocol the tab's connection was made with: a saved session moved
+  // from serial to SSH (or back) needs a new connection, not new settings.
+  const runningProtocolRef = useRef(tab.protocol);
   // Shell hooks are Unix-shell scripts. Serial/Telnet/Raw tabs are usually
   // network gear (IOS, Junos, ...) whose CLI would try to run every line.
   const supportsShellHooks = !tab.protocol || tab.protocol === 'SSH';
@@ -356,27 +360,39 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       .catch(() => {});
     const onSaved = (e: Event) => {
       const d = (e as CustomEvent<SessionSavedDetail>).detail;
-      if (d?.name === tab.sessionName) {
+      if (d && sameSessionName(d.name, tab.sessionName)) {
         pasteDelayRef.current = d.pasteLineDelayMs;
         autoReconnectRef.current = d.autoReconnect;
         if (d.look) applyLook(d.look);
-        if (tabRef.current.protocol === 'Serial') void applySavedSerial();
+        const running = runningProtocolRef.current;
+        if (d.protocol && d.protocol !== running) {
+          // Serial to network or back: a different kind of connection,
+          // which only a reconnect makes.
+          void reconnectForSaved(`Protocol changed to ${d.protocol}: reconnecting`);
+        } else if (running === 'Serial') {
+          void applySavedSerial();
+        }
       }
+    };
+    const isOpenLine = () => !deferredRef.current && !endedRef.current && !isSessionClosed(tab.id);
+    const reconnectForSaved = async (why: string) => {
+      if (!isOpenLine()) return;
+      addEventLog(why, 'info');
+      await restartSessionRef.current?.();
     };
     // A serial tab takes its session's new settings at once, as in PuTTY's
     // Change Settings: speed and line format on the open line, a new COM
     // port by reconnecting. Saving only changed the saved session, so the
     // tab went on at the old speed on the old port and Save looked broken.
     const applySavedSerial = async () => {
-      if (deferredRef.current || endedRef.current || isSessionClosed(tab.id)) return;
+      if (!isOpenLine()) return;
       try {
         const done = await applySerialSettings(tab.id, tab.sessionName);
         if (!active) return;
         if (done === 'applied') {
           addEventLog('Serial settings applied to the open line', 'info');
         } else if (done === 'reconnect') {
-          addEventLog('Serial line changed: reconnecting', 'info');
-          void restartSessionRef.current?.();
+          void reconnectForSaved('Serial line changed: reconnecting');
         }
       } catch (err) {
         if (!active) return;
@@ -608,7 +624,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
       const hint = live ? fatalHint(text, tabRef.current.hostname, tabRef.current.port) : null;
       if (hint) term.writeln(`\x1b[33m[Thyrion: ${hint}]\x1b[0m`);
-      const mismatch = sshBannerToldRef.current ? null : sshBannerHint(recentOutputRef.current, tab.protocol);
+      const mismatch = sshBannerToldRef.current ? null : sshBannerHint(recentOutputRef.current, tabRef.current.protocol);
       if (mismatch) {
         sshBannerToldRef.current = true;
         term.writeln(`\r\n\x1b[33m[Thyrion: ${mismatch}]\x1b[0m`);
@@ -618,7 +634,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       const status = readOutputStatus(text, {
         ended: endedRef.current,
         reachedLive: reachedLiveRef.current,
-        consoleTarget: tab.protocol === 'Telnet' || tab.protocol === 'RAW',
+        consoleTarget: tabRef.current.protocol === 'Telnet' || tabRef.current.protocol === 'RAW',
       });
       if (status === 'ended') {
         endedRef.current = true;
@@ -629,7 +645,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         // is one during the retries after it (outputStatus.ts). A clean
         // `exit` prints no FATAL, and a first login that failed doesn't
         // reconnect on its own.
-        const networkProtocol = !tab.protocol || tab.protocol === 'SSH' || tab.protocol === 'Telnet';
+        const networkProtocol = !tabRef.current.protocol || tabRef.current.protocol === 'SSH' || tabRef.current.protocol === 'Telnet';
         if (reconnectsAfterEnd({
           autoReconnect: autoReconnectRef.current, networkProtocol, recent: recentOutputRef.current,
           reachedLive: reachedLiveRef.current, attempts: reconnectAttemptRef.current,
@@ -673,7 +689,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     const onConnected = () => {
       if (disposed) return;
       setWaitingSince(null);
-      if ((tab.protocol === 'Telnet' || tab.protocol === 'RAW') && !reachedLiveRef.current) {
+      if ((tabRef.current.protocol === 'Telnet' || tabRef.current.protocol === 'RAW') && !reachedLiveRef.current) {
         reachedLiveRef.current = true;
         reconnectAttemptRef.current = 0;
         addEventLog('Connected', 'success');
@@ -691,6 +707,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       // Read now, not when the terminal was made: a reconnect after the
       // session was changed goes where it now points.
       const { hostname, port, username } = tabRef.current;
+      runningProtocolRef.current = tabRef.current.protocol;
       addEventLog(isLocalSession
         ? 'Starting local shell'
         : `Connecting to ${hostname || tab.sessionName}${port ? `:${port}` : ''}`, 'info');
@@ -706,7 +723,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         port,
         username,
         (tab as any).logFileName,
-        targetProtocolOf(tab.protocol),
+        targetProtocolOf(tabRef.current.protocol),
         tab.title
       ).then(({ started, error }) => {
         if (disposed) {
@@ -737,7 +754,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         } else {
           // The process is up; the connection is not. "Connected" is logged
           // when the login actually finishes.
-          const isSerial = tab.protocol === 'Serial';
+          const isSerial = tabRef.current.protocol === 'Serial';
           addEventLog(
             isLocalSession ? 'Local shell started' : isSerial ? 'Serial line opened' : 'plink started, waiting for the server',
             'info',
