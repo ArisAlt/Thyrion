@@ -242,6 +242,7 @@ pub fn run() {
             paste_paced,
             cancel_paste,
             send_break,
+            apply_serial_settings,
             putty_detect,
             list_putty_sessions,
             read_putty_session,

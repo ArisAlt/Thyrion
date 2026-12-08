@@ -518,6 +518,47 @@ pub(crate) async fn send_break(registry: State<'_, Arc<SessionRegistry>>, sessio
         .map_err(|e| e.to_string())
 }
 
+/// What a saved serial session's new settings did to its open tab.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SerialApplied {
+    /// Speed, data bits, parity, stop bits and flow control now apply.
+    Applied,
+    /// The session moved to another line: only a reconnect opens it.
+    Reconnect,
+    /// Nothing to change: no live session, or not a serial one any more.
+    None,
+}
+
+/// Puts a serial session's saved settings on its open line, as PuTTY's
+/// Change Settings does on a running serial session. Saving only changed
+/// the registry (or session file): the open tab went on at the old speed
+/// until it reconnected, and Save looked like it had done nothing.
+#[tauri::command]
+pub(crate) async fn apply_serial_settings(
+    registry: State<'_, Arc<SessionRegistry>>,
+    session_id: String,
+    session_name: String,
+) -> Result<SerialApplied, String> {
+    let registry = registry.inner().clone();
+    off_main(move || {
+        let Ok(saved) = putty_compat::sessions::read_session(&session_name) else {
+            return Ok(SerialApplied::None);
+        };
+        if !saved.protocol.eq_ignore_ascii_case("serial") {
+            return Ok(SerialApplied::Reconnect);
+        }
+        let config = plinky_core::transport::serial::SerialConfig::from_putty_keys(&saved.extra)
+            .map_err(|e| e.to_string())?;
+        match registry.reconfigure_serial(&session_id, &config) {
+            Ok(true) => Ok(SerialApplied::Applied),
+            Ok(false) => Ok(SerialApplied::Reconnect),
+            Err(plinky_core::errors::PlinkyError::SessionNotFound(_)) => Ok(SerialApplied::None),
+            Err(e) => Err(e.to_string()),
+        }
+    }).await?
+}
+
 #[tauri::command]
 pub(crate) fn get_shell_integration_script(shell: String) -> Result<String, String> {
     let shell_type = ShellType::parse(&shell)

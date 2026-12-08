@@ -242,6 +242,15 @@ impl SessionRegistry {
         session.transport.set_break(false)
     }
 
+    /// Applies changed serial settings to a running serial session's line
+    /// (see `Transport::reconfigure_serial`): `Ok(false)` when they name
+    /// another line, which takes a reconnect.
+    pub fn reconfigure_serial(&self, id: &str, config: &crate::transport::serial::SerialConfig) -> Result<bool> {
+        let mut lock = self.sessions.lock().unwrap();
+        let session = lock.get_mut(id).ok_or_else(|| PlinkyError::SessionNotFound(id.to_string()))?;
+        session.transport.reconfigure_serial(config)
+    }
+
     /// Registers a session with no pre-auth phase (local shell, serial line):
     /// every byte is terminal output from the start, so it begins Live.
     #[allow(clippy::too_many_arguments)]

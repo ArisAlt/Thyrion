@@ -590,7 +590,7 @@ describe('NewSessionModal Component', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalled());
     window.removeEventListener('plinky:session-saved', listener);
     expect(onSave.mock.calls[0][0].extra.PlinkyPasteLineDelayMs).toBe('250');
-    expect(heard).toEqual([{ name: 'Console-SW', pasteLineDelayMs: 250, autoReconnect: false, autoEnable: false, look: {} }]);
+    expect(heard).toEqual([{ name: 'Console-SW', pasteLineDelayMs: 250, autoReconnect: false, autoEnable: false, look: {}, protocol: 'SSH' }]);
   });
 
   it('removes the paste line delay when set back to 0', async () => {

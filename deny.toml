@@ -35,6 +35,10 @@ ignore = [
     # comes from nix 0.25, which portable-pty 0.8.1 requires; drop this when
     # portable-pty moves to a newer nix.
     "RUSTSEC-2026-0441", # pin-utils
+    # chrono: unmaintained notice (2026-12), no fix published. keepass 0.15
+    # requires it, and Thyrion uses it only for local time in log file
+    # names (session/autolog.rs); drop this once keepass moves off it.
+    "RUSTSEC-2026-0543", # chrono
 ]
 
 [licenses]

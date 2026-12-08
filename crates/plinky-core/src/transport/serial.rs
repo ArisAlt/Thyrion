@@ -103,6 +103,16 @@ pub struct SerialTransport {
     port: Arc<win::ComPort>,
     writer_tx: std_mpsc::Sender<Vec<u8>>,
     alive: Arc<AtomicBool>,
+    /// The line this transport opened: a saved session moved to another
+    /// one needs a reconnect, not a reconfigure.
+    line: String,
+}
+
+/// Whether two names are the same line: COM names are case-insensitive,
+/// and `\\.\COM10` is COM10.
+fn same_line(a: &str, b: &str) -> bool {
+    let bare = |s: &str| s.trim().trim_start_matches(r"\\.\").to_string();
+    if cfg!(windows) { bare(a).eq_ignore_ascii_case(&bare(b)) } else { a.trim() == b.trim() }
 }
 
 #[cfg(not(windows))]
@@ -183,6 +193,7 @@ impl SerialTransport {
             low_latency,
             writer_tx,
             alive,
+            line: config.line.clone(),
         })
     }
 
@@ -267,7 +278,7 @@ impl SerialTransport {
             }
         });
 
-        Ok(Self { port, writer_tx, alive })
+        Ok(Self { port, writer_tx, alive, line: config.line.clone() })
     }
 }
 
@@ -278,6 +289,28 @@ impl Transport for SerialTransport {
         #[cfg(windows)]
         let res = self.port.set_break(on);
         res.map_err(|e| PlinkyError::ProcessError(format!("Serial break failed: {e}")))
+    }
+
+    fn reconfigure_serial(&mut self, config: &SerialConfig) -> Result<bool> {
+        if !same_line(&self.line, &config.line) {
+            return Ok(false);
+        }
+        let line = self.line.clone();
+        let failed = move |e: String| PlinkyError::ProcessError(format!("Failed to change the settings of {line}: {e}"));
+        #[cfg(not(windows))]
+        {
+            use serialport::SerialPort;
+            let port = &mut self.port;
+            port.set_baud_rate(config.baud)
+                .and_then(|_| port.set_data_bits(config.data_bits))
+                .and_then(|_| port.set_parity(config.parity))
+                .and_then(|_| port.set_stop_bits(config.stop_bits))
+                .and_then(|_| port.set_flow_control(config.flow_control))
+                .map_err(|e| failed(e.to_string()))?;
+        }
+        #[cfg(windows)]
+        self.port.configure(config).map_err(|e| failed(e.to_string()))?;
+        Ok(true)
     }
 
     fn write(&mut self, data: &[u8]) -> Result<()> {
@@ -576,7 +609,9 @@ mod win {
             Self { handle }
         }
 
-        fn configure(&self, config: &SerialConfig) -> io::Result<()> {
+        /// Also changes an open line's settings: PuTTY's serial_reconfig
+        /// sets the DCB on the open handle the same way.
+        pub fn configure(&self, config: &SerialConfig) -> io::Result<()> {
             let mut dcb: DCB = unsafe { std::mem::zeroed() };
             dcb.DCBlength = std::mem::size_of::<DCB>() as u32;
             if unsafe { GetCommState(self.handle, &mut dcb) } == 0 {
@@ -829,6 +864,16 @@ mod tests {
     }
 
     #[test]
+    fn com_port_names_match_without_case_or_the_device_prefix() {
+        assert!(same_line("/dev/ttyUSB0", " /dev/ttyUSB0"));
+        assert!(!same_line("/dev/ttyUSB0", "/dev/ttyUSB1"));
+        if cfg!(windows) {
+            assert!(same_line("COM3", "com3"));
+            assert!(same_line(r"\\.\COM10", "COM10"));
+        }
+    }
+
+    #[test]
     fn putty_defaults_apply_when_only_the_line_is_set() {
         let cfg = SerialConfig::from_putty_keys(&keys(&[("SerialLine", "/dev/ttyUSB0")])).unwrap();
         assert_eq!(cfg.baud, 9600);
@@ -973,6 +1018,25 @@ mod line_tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let t = SerialTransport::open(&config(&line), tx).unwrap();
         assert!(t.low_latency.is_none(), "a pty has no such flag");
+    }
+
+    #[test]
+    fn saved_settings_change_the_open_line_and_another_line_asks_for_a_reconnect() {
+        use serialport::SerialPort;
+        // PuTTY's Change Settings on a running serial session: the line
+        // stays open and takes the new speed and format. Saving used to
+        // change only the saved session.
+        let (_console, line) = pty();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut t = SerialTransport::open(&config(&line), tx).unwrap();
+        let changed = SerialConfig { baud: 115200, data_bits: DataBits::Seven, parity: Parity::Even, ..config(&line) };
+        assert!(t.reconfigure_serial(&changed).unwrap(), "same line: changed in place");
+        // A pty keeps the speed it is given; its data bits and parity it
+        // always reports as 8N (the kernel's pty driver sets them).
+        assert_eq!(t.port.baud_rate().unwrap(), 115200);
+        assert!(t.is_alive(), "the line stays open");
+        let elsewhere = SerialConfig { line: "/dev/ttyUSB7".into(), ..changed };
+        assert!(!t.reconfigure_serial(&elsewhere).unwrap(), "another line takes a reconnect");
     }
 
     /// A router's console: what arrives goes into a small input buffer

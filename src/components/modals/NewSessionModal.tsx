@@ -659,7 +659,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
     }
     // Open terminals of this session apply the new delay right away.
     window.dispatchEvent(new CustomEvent<SessionSavedDetail>(SESSION_SAVED_EVENT, {
-      detail: { name: session.name, pasteLineDelayMs, autoReconnect: autoReconnectOn, autoEnable, look: sessionLookFrom(extra) },
+      detail: { name: session.name, pasteLineDelayMs, autoReconnect: autoReconnectOn, autoEnable, look: sessionLookFrom(extra), protocol },
     }));
     onClose();
   };

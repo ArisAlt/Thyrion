@@ -441,6 +441,21 @@ export async function sendBreak(sessionId: string): Promise<void> {
   await invoke('send_break', { sessionId });
 }
 
+/** What a serial session's saved settings did to its open tab: applied to
+ *  the open line, it needs a reconnect (another line), or nothing to do. */
+export type SerialApplied = 'applied' | 'reconnect' | 'none';
+
+/**
+ * Puts a saved serial session's settings (speed, data bits, parity, stop
+ * bits, flow control) on its open line, as PuTTY's Change Settings does.
+ * Rejects with the backend's reason when the line refused them.
+ */
+export async function applySerialSettings(sessionId: string, sessionName: string): Promise<SerialApplied> {
+  if (!isTauriEnvironment()) return 'none';
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<SerialApplied>('apply_serial_settings', { sessionId, sessionName });
+}
+
 export async function listenPasteProgress(
   callback: (progress: PasteProgress) => void
 ): Promise<(() => void) | null> {
