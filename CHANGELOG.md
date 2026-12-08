@@ -4,7 +4,7 @@ What changed in each Thyrion release, newest first. Each version's section
 is also the notes on its page under
 [Releases](https://github.com/ArisAlt/Thyrion/releases).
 
-## Unreleased
+## v0.2.20
 
 **New**
 
@@ -29,6 +29,8 @@ is also the notes on its page under
   changed, its tab header and status bar kept the old host or COM port. A
   serial tab no longer shows PuTTY's unused port 22 after its line (it read
   "COM3:22").
+- **Libraries with published security fixes are updated** (cookie,
+  serde_json and url).
 
 ## v0.2.19
 
