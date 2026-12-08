@@ -58,7 +58,7 @@ export function keySequenceFor(e: KeyInfo & Pick<KeyboardEvent, 'key'>, localShe
   return PUTTY_KEYS[e.key] ?? null;
 }
 
-export type AppShortcut = 'nextTab' | 'prevTab' | 'newTab' | 'closeTab';
+export type AppShortcut = 'nextTab' | 'prevTab' | 'newTab' | 'closeTab' | 'toggleSidebar';
 
 export function appShortcut(e: KeyInfo): AppShortcut | null {
   if (!e.ctrlKey || e.altKey || e.metaKey) return null;
@@ -66,6 +66,10 @@ export function appShortcut(e: KeyInfo): AppShortcut | null {
   if (!e.shiftKey) return null;
   if (e.code === 'KeyT') return 'newTab';
   if (e.code === 'KeyW') return 'closeTab';
+  // S for Sessions: pin the session list, or fold it to the left edge.
+  // Taken here, so a focused terminal never sends it as Ctrl+S (XOFF),
+  // which would freeze the session's output.
+  if (e.code === 'KeyS') return 'toggleSidebar';
   return null;
 }
 
@@ -83,6 +87,7 @@ export const SHORTCUT_LIST: { keys: string[]; action: string }[] = [
   { keys: ['Ctrl+Shift+T'], action: 'Open a tab' },
   { keys: ['Ctrl+Shift+W'], action: 'Close the tab' },
   { keys: ['Ctrl+Shift+O'], action: 'Search sessions' },
+  { keys: ['Ctrl+Shift+S'], action: 'Pin the session list, or fold it to the left edge' },
   { keys: ['Ctrl+Shift+B'], action: 'Show or hide the broadcast bar' },
   { keys: ['Ctrl+Shift+=', 'Ctrl+Shift+-'], action: 'Make the terminal text larger or smaller' },
   { keys: ['Ctrl+Shift+0'], action: 'Reset the terminal text size' },

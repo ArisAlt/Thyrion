@@ -33,6 +33,14 @@
 /* Dialogs: 200 ms max; UI motion stays under 300 ms. */
 .animate-in.duration-200 { animation-duration: 200ms; }
 
+/* The folded session list (SidebarDock). It opens over the terminals with a
+   fade, not a slide: a transform on it would make its fixed-position menus
+   place themselves inside it instead of at the pointer. */
+@keyframes plinky-dock-fade { from { opacity: 0; } }
+.sidebar-overlay { animation: plinky-dock-fade 120ms var(--ease-out) both; }
+/* The strip is the window's full height: a press that shrinks it jumps. */
+button.sidebar-strip:not(:disabled):active { transform: none; }
+
 @layer base {
   /* Every button answers a press. Colour and transform only, never `all`. */
   button {

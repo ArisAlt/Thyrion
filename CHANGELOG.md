@@ -4,6 +4,19 @@ What changed in each Thyrion release, newest first. Each version's section
 is also the notes on its page under
 [Releases](https://github.com/ArisAlt/Thyrion/releases).
 
+## Unreleased
+
+**New**
+
+- **The Sessions list folds away, like SecureCRT's Session Manager.** The
+  pin in its header (or Ctrl+Shift+S) folds it to a thin "Sessions" strip at
+  the left edge, and the terminals take the full width. Click the strip, or
+  rest the pointer on it, and the list opens over the terminals; click
+  anywhere else, press Escape or open a session and it folds away again. The
+  pin brings it back beside the terminals for good. Thyrion remembers which
+  way you left it, and Ctrl+Shift+O still finds a session with the list
+  folded.
+
 ## v0.2.19
 
 **Fixed**

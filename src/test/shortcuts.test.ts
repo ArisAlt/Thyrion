@@ -61,6 +61,12 @@ describe('app shortcuts', () => {
     expect(appShortcut(key('KeyW', { ctrl: true, shift: true }))).toBe('closeTab');
   });
 
+  it('pins or folds the session list with Ctrl+Shift+S, and leaves Ctrl+S (XOFF) to the device', () => {
+    expect(appShortcut(key('KeyS', { ctrl: true, shift: true }))).toBe('toggleSidebar');
+    expect(appShortcut(key('KeyS', { ctrl: true }))).toBeNull();
+    expect(appShortcut(key('KeyS', { ctrl: true, shift: true, alt: true }))).toBeNull();
+  });
+
   it('leaves bare Ctrl+T and Ctrl+W to the shell', () => {
     // Ctrl+W deletes the word before the cursor in bash and on Cisco IOS.
     expect(appShortcut(key('KeyW', { ctrl: true }))).toBeNull();
@@ -73,7 +79,7 @@ describe('the list in Settings', () => {
   it('names every shortcut the handlers take', () => {
     const listed = SHORTCUT_LIST.flatMap(s => s.keys);
     for (const k of ['Ctrl+Shift+C', 'Ctrl+Insert', 'Ctrl+Shift+V', 'Shift+Insert', 'Ctrl+Shift+A',
-      'Ctrl+Tab', 'Ctrl+Shift+Tab', 'Ctrl+Shift+T', 'Ctrl+Shift+W']) {
+      'Ctrl+Tab', 'Ctrl+Shift+Tab', 'Ctrl+Shift+T', 'Ctrl+Shift+W', 'Ctrl+Shift+S']) {
       expect(listed).toContain(k);
     }
   });

@@ -8,6 +8,7 @@ import { terminalManager } from './services/terminalManager';
 import { TitleBar } from './components/layout/TitleBar';
 import { StatusBar } from './components/layout/StatusBar';
 import { SessionExplorer } from './components/sidebar/SessionExplorer';
+import { SidebarDock, useSidebarDock } from './components/sidebar/SidebarDock';
 import { TerminalView } from './components/terminal/TerminalView';
 import { SftpDualPane } from './components/sftp/SftpDualPane';
 import { TunnelManager } from './components/tunnels/TunnelManager';
@@ -48,36 +49,9 @@ import {
 
 export const App: React.FC = () => {
   const [sessions, setSessions] = useState<PuttySession[]>([]);
-  // The session tree's width, dragged by its right edge and remembered. It
-  // was a fixed 256 px: long session names had nowhere to go.
-  const SIDEBAR_MIN = 200;
-  const SIDEBAR_MAX = 480;
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
-    try {
-      const saved = Number(localStorage.getItem('plinky_sidebar_width'));
-      if (saved >= SIDEBAR_MIN && saved <= SIDEBAR_MAX) return saved;
-    } catch { /* storage unavailable: default width */ }
-    return 256;
-  });
-  const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    const startX = e.clientX;
-    const startWidth = sidebarWidth;
-    let width = startWidth;
-    const move = (ev: PointerEvent) => {
-      width = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, startWidth + ev.clientX - startX));
-      setSidebarWidth(width);
-    };
-    const up = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', up);
-      try { localStorage.setItem('plinky_sidebar_width', String(width)); } catch { /* not remembered */ }
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up);
-  };
+  // The session list: its width, and pinned beside the terminals or folded
+  // to a strip at the left edge (SidebarDock), both remembered.
+  const dock = useSidebarDock();
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
   // Console tabs from the command line (T-020) open only after startup has
   // restored the saved layout, which replaces the tab list.
@@ -494,6 +468,10 @@ export const App: React.FC = () => {
 
   const plusButtonRef = useRef<HTMLButtonElement>(null);
   onAppShortcutRef.current = (action) => {
+    if (action === 'toggleSidebar') {
+      dock.togglePin();
+      return;
+    }
     if (action === 'newTab') {
       const r = plusButtonRef.current?.getBoundingClientRect();
       setLauncherAnchor(r ? { top: r.bottom + 4, left: r.left } : { top: 48, left: 16 });
@@ -772,8 +750,8 @@ export const App: React.FC = () => {
 
       {/* Main Workspace (Sidebar + Workbench Viewport) */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left: PuTTY Session Explorer Sidebar */}
-        <div className="relative flex-shrink-0 flex flex-col h-full" style={{ width: sidebarWidth }}>
+        {/* Left: PuTTY Session Explorer Sidebar, pinned or auto-hide */}
+        <SidebarDock dock={dock}>
           <SessionExplorer
             sessions={sessions}
             tabs={tabs}
@@ -784,30 +762,11 @@ export const App: React.FC = () => {
             onEditSession={handleEditSession}
             onMoveToFolder={handleMoveSessionToFolder}
             onFoldersChanged={reloadSessions}
+            pinned={dock.state.pinned}
+            onTogglePin={dock.togglePin}
+            onRevealSearch={dock.reveal}
           />
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize session list"
-            aria-valuenow={sidebarWidth}
-            aria-valuemin={SIDEBAR_MIN}
-            aria-valuemax={SIDEBAR_MAX}
-            tabIndex={0}
-            onPointerDown={startSidebarResize}
-            onDoubleClick={() => { setSidebarWidth(256); try { localStorage.removeItem('plinky_sidebar_width'); } catch { /* ignore */ } }}
-            onKeyDown={(e) => {
-              const step = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0;
-              if (!step) return;
-              e.preventDefault();
-              const next = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, sidebarWidth + step));
-              setSidebarWidth(next);
-              try { localStorage.setItem('plinky_sidebar_width', String(next)); } catch { /* not remembered */ }
-            }}
-            className="absolute top-0 -right-1 w-2 h-full cursor-col-resize z-10 group/resize focus:outline-none"
-          >
-            <div className="mx-auto h-full w-px bg-transparent group-hover/resize:bg-sky-500/60 group-focus/resize:bg-sky-500/60 transition-colors" />
-          </div>
-        </div>
+        </SidebarDock>
 
         {/* Center: Main IDE Canvas */}
         <div className="flex-1 flex flex-col bg-plinky-950 overflow-hidden">
