@@ -31,7 +31,7 @@ import { placeName } from './services/sessionOrder';
 import { assignPanes, paneCount, placeInPane, samePanes, PANE_SLOTS, PaneSlots } from './services/paneLayout';
 import { fontSizeForKey, TERMINAL_FONT_MIN, TERMINAL_FONT_MAX, TERMINAL_FONT_DEFAULT } from './services/terminalFontKeys';
 import { saveLayout, loadLayout, clearLayout, opensAtStartup } from './services/layoutPersistence';
-import { withTabUpdate } from './services/tabUpdate';
+import { withTabUpdate, withSessionTarget, tabTargetOf } from './services/tabUpdate';
 import { 
   X, 
   Lock,
@@ -364,11 +364,8 @@ export const App: React.FC = () => {
       status: 'connecting',
       freeTypeMode: false,
       activeHighlighting: true,
-      hostname: session.hostname || session.host_name || '',
-      port: session.port || session.port_number || 22,
-      username: session.username || session.user_name || undefined,
+      ...tabTargetOf(session),
       protocol: session.protocol,
-      vaultKey: session.extra?.PlinkyVaultKey,
     };
 
     setTabs(prev => [...prev, newTab]);
@@ -539,6 +536,10 @@ export const App: React.FC = () => {
   // unlock while the backend still refused its input).
   const handleSaveSession = async (newSession: PuttySession) => {
     await savePuttySession(newSession);
+    // Its open tabs show, and reconnect to, what it is now: they kept the
+    // host and port they opened with, so a serial tab still read COM3
+    // after the session was moved to COM4 (TerminalView applies the rest).
+    setTabs(prev => withSessionTarget(prev, newSession.name, tabTargetOf(newSession)));
     await reloadSessions();
   };
 

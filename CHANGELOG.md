@@ -4,6 +4,21 @@ What changed in each Thyrion release, newest first. Each version's section
 is also the notes on its page under
 [Releases](https://github.com/ArisAlt/Thyrion/releases).
 
+## Unreleased
+
+**Fixed**
+
+- **A serial session's new speed or COM port takes effect in its open
+  tab.** Saving changed the saved session, but a tab already connected went
+  on at the old speed on the old port until it was reconnected, so Save
+  looked like it hadn't worked. Now, as with PuTTY's Change Settings, a new
+  speed, data bits, parity, stop bits or flow control applies to the open
+  line at once. A new COM port reconnects the tab to it.
+- **An open tab shows where its session now points.** After a session was
+  changed, its tab header and status bar kept the old host or COM port. A
+  serial tab no longer shows PuTTY's unused port 22 after its line (it read
+  "COM3:22").
+
 ## v0.2.19
 
 **Fixed**

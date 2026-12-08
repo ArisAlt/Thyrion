@@ -182,6 +182,15 @@ pub trait Transport: Send {
         ))
     }
 
+    /// Applies a serial session's changed settings to its open line, as
+    /// PuTTY's Change Settings does: `Ok(false)` when `config` names another
+    /// line, which only a reconnect can open. Only a serial line has these.
+    fn reconfigure_serial(&mut self, _config: &serial::SerialConfig) -> Result<bool> {
+        Err(crate::errors::PlinkyError::ProcessError(
+            "Only a serial session has line settings to change".into(),
+        ))
+    }
+
     /// Writes raw bytes (keystrokes, commands) directly into the PTY master.
     fn write(&mut self, data: &[u8]) -> Result<()>;
 

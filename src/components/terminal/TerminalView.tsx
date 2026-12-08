@@ -26,6 +26,7 @@ import {
   isTauriEnvironment,
   isSessionClosed,
   sendBreak,
+  applySerialSettings,
   readPuttySession,
   listenSessionConnected,
   isSessionConnected,
@@ -140,6 +141,11 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       return null;
     }
   })();
+  // The tab as it is now, for code that outlives a render: a saved session's
+  // new host, port or user reaches its open tab without rebuilding the
+  // terminal (which the terminal's effect would do if it watched them).
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
   // Shell hooks are Unix-shell scripts. Serial/Telnet/Raw tabs are usually
   // network gear (IOS, Junos, ...) whose CLI would try to run every line.
   const supportsShellHooks = !tab.protocol || tab.protocol === 'SSH';
@@ -305,6 +311,9 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
   // Pasting, paced on a serial line or when the session asks (useTerminalPaste.ts).
   const isSerial = tab.protocol === 'Serial';
+  // Where the tab connects, as shown: a serial line has no TCP port (its
+  // saved PortNumber is PuTTY's unused 22, shown as "COM3:22").
+  const targetLabel = isSerial || !tab.port ? tab.hostname || tab.sessionName : `${tab.hostname || tab.sessionName}:${tab.port}`;
   const { pasteDelayRef, pasteJob, deliverTypedPaste, pasteFromClipboard, pasteActionsRef } = useTerminalPaste({
     tab, isSerial, isLivePtyRef, terminalRef, addEventLog, detectedPasswordPrompt, recentOutputRef,
     // A paste that goes line by line skips xterm, where typed commands are
@@ -351,6 +360,28 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         pasteDelayRef.current = d.pasteLineDelayMs;
         autoReconnectRef.current = d.autoReconnect;
         if (d.look) applyLook(d.look);
+        if (tabRef.current.protocol === 'Serial') void applySavedSerial();
+      }
+    };
+    // A serial tab takes its session's new settings at once, as in PuTTY's
+    // Change Settings: speed and line format on the open line, a new COM
+    // port by reconnecting. Saving only changed the saved session, so the
+    // tab went on at the old speed on the old port and Save looked broken.
+    const applySavedSerial = async () => {
+      if (deferredRef.current || endedRef.current || isSessionClosed(tab.id)) return;
+      try {
+        const done = await applySerialSettings(tab.id, tab.sessionName);
+        if (!active) return;
+        if (done === 'applied') {
+          addEventLog('Serial settings applied to the open line', 'info');
+        } else if (done === 'reconnect') {
+          addEventLog('Serial line changed: reconnecting', 'info');
+          void restartSessionRef.current?.();
+        }
+      } catch (err) {
+        if (!active) return;
+        terminalRef.current?.write(`\r\n\x1b[31m[Thyrion: the new serial settings were saved but not applied: ${String(err)}. Reconnect to use them.]\x1b[0m\r\n`);
+        addEventLog(`Serial settings not applied: ${String(err)}`, 'error');
       }
     };
     window.addEventListener(SESSION_SAVED_EVENT, onSaved);
@@ -575,7 +606,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       // or belong to something started since (an ssh from the console).
       const answeredAutomatically = live && autoRespondRef.current(promptKind, recentOutputRef.current);
 
-      const hint = live ? fatalHint(text, tab.hostname, tab.port) : null;
+      const hint = live ? fatalHint(text, tabRef.current.hostname, tabRef.current.port) : null;
       if (hint) term.writeln(`\x1b[33m[Thyrion: ${hint}]\x1b[0m`);
       const mismatch = sshBannerToldRef.current ? null : sshBannerHint(recentOutputRef.current, tab.protocol);
       if (mismatch) {
@@ -657,9 +688,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       // A reconnect closed the old session, which took it off its channel.
       setSyncChannel(tab.id, syncChannelRef.current === 'none' ? null : syncChannelRef.current);
       // Fresh start
+      // Read now, not when the terminal was made: a reconnect after the
+      // session was changed goes where it now points.
+      const { hostname, port, username } = tabRef.current;
       addEventLog(isLocalSession
         ? 'Starting local shell'
-        : `Connecting to ${tab.hostname || tab.sessionName}${tab.port ? `:${tab.port}` : ''}`, 'info');
+        : `Connecting to ${hostname || tab.sessionName}${port ? `:${port}` : ''}`, 'info');
       if (!isLocalSession && isTauriEnvironment()) setWaitingSince(Date.now());
       startTerminalSession(
         tab.id,
@@ -668,9 +702,9 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         term.cols,
         term.rows,
         handleIncomingChunk,
-        tab.hostname,
-        tab.port,
-        tab.username,
+        hostname,
+        port,
+        username,
         (tab as any).logFileName,
         targetProtocolOf(tab.protocol),
         tab.title
@@ -964,7 +998,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       highlighterRef.current = null;
       term.dispose();
     };
-  }, [tab.id, tab.sessionName, tab.hostname, tab.port, tab.username]);
+  }, [tab.id, tab.sessionName]);
 
   // WebGL on or off (Settings > Terminal), on the terminal made above.
   useEffect(() => {
@@ -1368,7 +1402,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         // Quick-connect tabs are named after their target already; the
         // header read "Quick (127.0.0.1:1) (127.0.0.1:1)".
         subtitle={isLocalSession ? '(local shell)'
-          : tab.sessionName.includes(`${tab.hostname}:${tab.port}`) ? undefined : `(${tab.hostname}:${tab.port})`}
+          : tab.sessionName.includes(targetLabel) ? undefined : `(${targetLabel})`}
         hooksError={hooksError}
         vault={vaultKey ? {
           entry: vaultKey,
@@ -1440,7 +1474,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
         {waitingSince !== null && (
           <ConnectingOverlay
-            target={`${tab.hostname || tab.sessionName}${tab.port ? `:${tab.port}` : ''}`}
+            target={targetLabel}
             since={waitingSince}
             onCancel={() => cancelConnectRef.current()}
           />

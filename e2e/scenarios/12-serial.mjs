@@ -9,11 +9,14 @@ export async function setup({ home, runDir, defer }) {
   const dev = await startSerialDevice(path.join(runDir, 'serial'));
   if (!dev) return { skip: 'needs socat', expectedSkip: process.platform === 'win32' };
   defer(() => dev.stop());
+  // A second console, for the session to be moved to (another COM port).
+  const other = await startSerialDevice(path.join(runDir, 'serial2'), { name: 'R8' });
+  defer(() => other.stop());
   writePuttySession(home, 'Console Cable', {
     Protocol: 'serial', SerialLine: dev.path, SerialSpeed: 9600,
     SerialDataBits: 8, SerialStopHalfbits: 2, SerialParity: 0, SerialFlowControl: 0,
   });
-  return { state: { dev } };
+  return { state: { dev, other } };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -97,6 +100,44 @@ export const tests = [
     await app.waitForScreen(`you typed: ${lines.at(-1)}`);
   }],
 
+  ['a new speed saved for the session changes the open line at once, as PuTTY\'s Change Settings does', async ({ app, dev }) => {
+    // Reported on Windows: changing a saved serial session's speed seemed
+    // not to save. It had saved; the open tab went on at the old speed.
+    // The app holds the line exclusively, as PuTTY does, so its speed
+    // can't be read from outside here: the backend's own answer, in the
+    // tab's Event Log, says whether the open line took the new settings
+    // (plinky-core's unit test checks the speed itself on a pty).
+    await app.run((e) => {
+      const btn = document.querySelector('button[aria-label="Edit Console Cable"]');
+      btn.scrollIntoView();
+      return e.click(btn);
+    });
+    await app.waitFor(() => !!document.getElementById('new-session-modal-speed-baud'), [], { what: 'the serial session editor' });
+    await app.run(() => {
+      const sel = document.getElementById('new-session-modal-speed-baud');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, '115200');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    });
+    await sleep(50);
+    await app.run((e) => {
+      const b = [...document.querySelectorAll('button[type="submit"]')].find((x) => /Save Changes/.test(x.textContent));
+      return e.click(b);
+    });
+    await app.run((e) => e.click([...document.querySelectorAll('button')].find((b) => (b.title || '').startsWith('PuTTY Event Log'))));
+    await app.waitFor(() => (document.querySelector('[aria-label="Event Log: Console Cable"]')?.textContent || '').includes('Serial settings applied to the open line'),
+      [], { what: 'the new settings applied to the open line', timeoutMs: 3000 });
+    await app.run((e) => e.click(document.querySelector('button[aria-label="Close event log"]')));
+    assert.equal((await app.invoke('list_putty_sessions')).find((x) => x.name === 'Console Cable').extra.SerialSpeed, '115200', 'saved too');
+    // The same line, still open: no reconnect for a speed.
+    await app.waitForTab('Console Cable', 'live', { timeoutMs: 1000 });
+    dev.clear();
+    await app.run((e) => e.focusTerminal());
+    await app.type('show clock');
+    await app.key('Enter');
+    await dev.waitForLine('show clock');
+  }],
+
   ['a serial tab restored at startup leaves its line alone until Connect', async ({ app, dev, ctx }) => {
     // The app started again with the tab in its saved layout, while the line
     // is in use (here by the first app: a console script or another
@@ -121,8 +162,42 @@ export const tests = [
     }
   }],
 
-  ['pulling out the USB adapter shows the tab as disconnected', async ({ app, dev }) => {
-    await dev.unplug();
+  ['a new COM port saved for the session reconnects its open tab there', async ({ app, dev, other }) => {
+    await app.run((e) => {
+      const btn = document.querySelector('button[aria-label="Edit Console Cable"]');
+      btn.scrollIntoView();
+      return e.click(btn);
+    });
+    await app.waitFor((e) => [...document.querySelectorAll('[aria-label="Serial line"]')].some(e.visible), [], { what: 'the serial session editor' });
+    await app.run((e) => {
+      const sel = [...document.querySelectorAll('select[aria-label="Serial line"]')].find(e.visible);
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, '__custom__');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    });
+    await sleep(100);
+    await app.run((e, line) => e.fill([...document.querySelectorAll('input[aria-label="Serial line"]')].find(e.visible), line), other.path);
+    await sleep(50);
+    await app.run((e) => {
+      const b = [...document.querySelectorAll('button[type="submit"]')].find((x) => /Save Changes/.test(x.textContent));
+      return e.click(b);
+    });
+    await app.waitForScreen('Reconnecting', { timeoutMs: 3000 });
+    await app.waitForTab('Console Cable', 'live', { timeoutMs: 3000 });
+    // Typing goes to the new line, not the old one; the header names it.
+    dev.clear();
+    other.clear();
+    await app.run((e) => e.focusTerminal());
+    await app.type('show clock');
+    await app.key('Enter');
+    await other.waitForLine('show clock');
+    assert.equal(dev.lines.length, 0, 'nothing went to the old line');
+    const header = await app.run(() => document.body.textContent);
+    assert.ok(header.includes(`(${other.path})`), 'the tab header shows the new line, with no :22');
+  }],
+
+  ['pulling out the USB adapter shows the tab as disconnected', async ({ app, other }) => {
+    await other.unplug();
     await app.waitForTab('Console Cable', 'disconnected', { timeoutMs: 5000 });
   }],
 ];
