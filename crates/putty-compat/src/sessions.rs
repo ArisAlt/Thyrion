@@ -165,6 +165,24 @@ pub fn list_sessions() -> Result<Vec<SessionRef>> {
     return list_sessions_in(&session_dir());
 }
 
+/// Where a save keeps the previous copy of a session file: a hidden folder
+/// in the sessions directory (PuTTY and this list read regular files only).
+/// `<name>.bak` beside the session was also the file of a session named
+/// "<name>.bak", which the backup overwrote and the list hid (bug hunt
+/// 2026-12-08).
+pub fn backup_dir(dir: &Path) -> PathBuf {
+    dir.join(".thyrion-backups")
+}
+
+/// A `<file>.bak` that Thyrion before v0.2.21 made beside `<file>`: hidden
+/// while that session is there. With no `<file>` it is a session of its
+/// own (or an orphan backup), and is listed.
+fn is_legacy_backup(dir: &Path, file_name: &str) -> bool {
+    file_name
+        .strip_suffix(".bak")
+        .is_some_and(|base| !base.is_empty() && dir.join(base).is_file())
+}
+
 pub fn list_sessions_in(dir: &Path) -> Result<Vec<SessionRef>> {
     if !dir.exists() {
         return Ok(Vec::new());
@@ -184,7 +202,7 @@ pub fn list_sessions_in(dir: &Path) -> Result<Vec<SessionRef>> {
         let path = entry.path();
         if path.is_file() {
             if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
-                if file_name.ends_with(".bak") || file_name.starts_with('.') {
+                if file_name.starts_with('.') || is_legacy_backup(dir, file_name) {
                     continue;
                 }
                 let name = unescape_session_name(file_name);
@@ -314,8 +332,10 @@ pub fn write_session_in(dir: &Path, session: &PuttySession) -> Result<()> {
     let previous = find_session_file(dir, &session.name);
 
     if let Some(previous) = &previous {
-        let bak_path = dir.join(format!("{}.bak", filename));
-        let _ = fs::copy(previous, &bak_path);
+        let backups = backup_dir(dir);
+        if fs::create_dir_all(&backups).is_ok() {
+            let _ = fs::copy(previous, backups.join(&filename));
+        }
     }
 
     let temp_file = tempfile::Builder::new()
@@ -425,17 +445,25 @@ pub fn delete_session(name: &str) -> Result<()> {
 
 /// Removes the session file, as PuTTY's own delete does, and a legacy-named
 /// file for the same name too: left behind, it would list the session again
-/// with its old settings. A `.bak` from an earlier save is left behind.
+/// with its old settings. A `.bak` an older Thyrion left beside it is moved
+/// to [`backup_dir`]: it would now be listed as a session "<name>.bak".
 pub fn delete_session_in(dir: &Path, name: &str) -> Result<()> {
     let mut filenames = vec![escape_session_name(name), legacy_session_filename(name)];
     filenames.dedup();
     let mut deleted = false;
     for filename in filenames {
-        let path = dir.join(filename);
+        let path = dir.join(&filename);
         match fs::remove_file(&path) {
             Ok(()) => deleted = true,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(PuttyCompatError::Io { path, source: e }),
+        }
+        let old_backup = dir.join(format!("{filename}.bak"));
+        if old_backup.is_file() {
+            let backups = backup_dir(dir);
+            if fs::create_dir_all(&backups).is_ok() {
+                let _ = fs::rename(&old_backup, backups.join(format!("{filename}.bak")));
+            }
         }
     }
     if !deleted {

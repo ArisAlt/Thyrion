@@ -212,6 +212,10 @@ export const SftpDualPane: React.FC<SftpDualPaneProps> = ({
     setRemoteFiles([]);
     setSelectedRemote(null);
     setPasswordDraft('');
+    // The old server's folder too: kept, a retry after "needs a password"
+    // listed it on the new server.
+    setRemotePath(initialRemotePath || null);
+    setRemoteDraft(initialRemotePath || '');
     void loadRemote(initialRemotePath || null, target);
   }, [sessionKey, initialRemotePath]); // eslint-disable-line react-hooks/exhaustive-deps
 

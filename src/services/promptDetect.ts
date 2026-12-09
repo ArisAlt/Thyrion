@@ -40,13 +40,22 @@ export interface TypedInput {
   submitted: { line: string; at: number } | null;
 }
 
+/**
+ * What `submitted.line` holds for a line edited with arrow keys, history or
+ * other escape sequences: not empty (it was a command, unless typed at a
+ * login prompt) and never a privilege command. An Enter on such a line
+ * recorded nothing, so a command recalled with Up didn't count as one and
+ * the console's automatic login answered the Password: of an ssh run from it.
+ */
+export const UNKNOWN_LINE = '\x1b';
+
 export function trackTypedInput(state: TypedInput, data: string, now: number): TypedInput {
   if (data.startsWith('\x1b')) return { ...state, line: null };
   let line = state.line;
   let submitted = state.submitted;
   for (const ch of data) {
     if (ch === '\r' || ch === '\n') {
-      if (line !== null) submitted = { line, at: now };
+      submitted = { line: line ?? UNKNOWN_LINE, at: now };
       line = '';
     } else if (ch === '\x7f' || ch === '\b') {
       if (line !== null) line = line.slice(0, -1);

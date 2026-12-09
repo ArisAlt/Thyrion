@@ -183,6 +183,10 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
   // Search State
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  // For the window's key handler, made once per terminal: it read the
+  // state of its first render, false, so Esc never closed the find bar.
+  const isSearchOpenRef = useRef(isSearchOpen);
+  isSearchOpenRef.current = isSearchOpen;
   const [searchQuery, setSearchQuery] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
@@ -672,6 +676,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         // A prompt the status stays the same for (a router's enable, one
         // split across chunks): the vault offers its password.
         showPrompt(promptKind);
+      } else if (detectedPromptRef.current !== null && status === null) {
+        // The output moved on from the prompt to something that isn't a
+        // live sign: a console's "Router>" after a password typed by hand,
+        // or "% Access denied" then "Switch>". A chip left up sent the
+        // password there, without its "type it anyway?" question.
+        showPrompt(null);
       }
       if (answeredAutomatically && detectedPromptRef.current !== null) showPrompt(null);
     };
@@ -704,6 +714,10 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       .then(u => { if (disposed) u?.(); else unlistenConnected = u; });
 
     const startFresh = () => {
+      // A fresh session under this id: a cancelled or closed one left the id
+      // marked closed, which skipped the detach later and could close the
+      // new session from a spawn still in flight.
+      reopenSessionId(tab.id);
       // A reconnect closed the old session, which took it off its channel.
       setSyncChannel(tab.id, syncChannelRef.current === 'none' ? null : syncChannelRef.current);
       // Fresh start
@@ -783,7 +797,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       if (disposed) return;
       setWaitingSince(null);
       void closeTerminalSession(tab.id);
-      onUpdateTab(tab.id, { status: 'disconnected' });
+      onUpdateTab(tab.id, { status: 'disconnected', connectCancelled: true });
       term.writeln('\r\n\x1b[33m[Thyrion: Connection cancelled]\x1b[0m');
       addEventLog('Connection cancelled', 'warn');
     };
@@ -808,7 +822,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       setDetectedPasswordPrompt(null);
       term.writeln(deferredRef.current ? '\x1b[33m[Thyrion: Connecting...]\x1b[0m' : '\r\n\x1b[33m[Thyrion: Reconnecting...]\x1b[0m');
       deferredRef.current = false;
-      onUpdateTab(tab.id, { status: 'connecting', deferConnect: false });
+      onUpdateTab(tab.id, { status: 'connecting', deferConnect: false, connectCancelled: false });
       startFresh();
     };
 
@@ -866,6 +880,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
           // Restored at startup: the line may be in use by another program.
           attaching = false;
           term.writeln(`\x1b[2m[Thyrion: ${tab.sessionName} was not reopened at startup, so its serial line stays free for whatever is using it. Connect opens it.]\x1b[0m`);
+          onUpdateTab(tab.id, { status: 'disconnected' });
+        } else if (tabRef.current.connectCancelled) {
+          // Cancelled, then the tab was left and shown again: the session is
+          // gone, and starting one here connected again unasked.
+          attaching = false;
+          term.writeln('\x1b[2m[Thyrion: The connection was cancelled. Reconnect connects again.]\x1b[0m');
           onUpdateTab(tab.id, { status: 'disconnected' });
         } else {
           attaching = false;
@@ -948,15 +968,18 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!shortcutIsFor(tab.id, e.target, viewRef.current)) return;
       // e.code, not e.key: on a Greek layout the F key types "φ".
-      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyF') {
+      // Not with Alt: AltGr is Ctrl+Alt on Windows, and AltGr+F types a
+      // character on some layouts (as appShortcut and terminalShortcut).
+      const ctrl = (e.ctrlKey || e.metaKey) && !e.altKey;
+      if (ctrl && e.code === 'KeyF') {
         e.preventDefault();
         setIsSearchOpen(true);
         setTimeout(() => searchInputRef.current?.focus(), 50);
-      } else if (e.key === 'Escape' && isSearchOpen) {
+      } else if (e.key === 'Escape' && isSearchOpenRef.current) {
         setIsSearchOpen(false);
         searchAddonRef.current?.clearDecorations();
         term.focus();
-      } else if ((e.ctrlKey || e.metaKey) && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      } else if (ctrl && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         // OSC 133 semantic prompt jump
         e.preventDefault();
         jumpToPrompt(term, promptLinesRef.current, e.key === 'ArrowUp' ? 'prev' : 'next');

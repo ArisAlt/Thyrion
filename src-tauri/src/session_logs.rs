@@ -10,13 +10,6 @@ pub(crate) struct SessionLogInfo {
     bytes: u64,
 }
 
-pub(crate) fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// Asks where to save the session's log, then writes its output there from
 /// now on, as it arrives (on disk, live, not in memory).
 /// `None` when the user cancels the dialog.
@@ -37,7 +30,7 @@ pub(crate) async fn start_session_log(
         .join("Thyrion Logs");
     // The dialog opens in this folder; it has to exist to be offered.
     let _ = std::fs::create_dir_all(&dir);
-    let suggested = plinky_core::session::log::default_log_path(&dir, &session_name, unix_now());
+    let suggested = plinky_core::session::log::default_log_path(&dir, &session_name, plinky_core::session::autolog::Stamp::now_local());
     let file_name = suggested.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
 
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -189,7 +182,7 @@ pub(crate) async fn pick_log_folder(app: tauri::AppHandle) -> Result<Option<Stri
 /// output) with a `LogFileName`. Thyrion parsed the name but never used it:
 /// the page passes none, so a session set up to log in PuTTY logged nothing
 /// here. Other types (SSH packets, raw) aren't session output; they're off.
-pub(crate) fn putty_session_log(saved: &putty_compat::sessions::PuttySession, now: u64) -> Option<(std::path::PathBuf, plinky_core::session::log::LogMode)> {
+pub(crate) fn putty_session_log(saved: &putty_compat::sessions::PuttySession, now: plinky_core::session::autolog::Stamp) -> Option<(std::path::PathBuf, plinky_core::session::log::LogMode)> {
     use plinky_core::session::log::{expand_putty_log_name, LogMode};
     // Both are saved as plain text (no colour codes in logs). PuTTY's
     // "all output" kept them, and an editor shows them as [01;34m...[0m.

@@ -158,7 +158,7 @@ pub(crate) async fn start_terminal_session(
     } else {
         putty_compat::sessions::read_session(&session_name)
             .ok()
-            .and_then(|s| putty_session_log(&s, unix_now()))
+            .and_then(|s| putty_session_log(&s, plinky_core::session::autolog::Stamp::now_local()))
     };
     // A log the session already has (a file given, PuTTY's own setting)
     // comes first; otherwise the automatic one, if it gets one.

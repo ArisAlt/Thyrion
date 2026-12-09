@@ -80,7 +80,9 @@ encrypted disk (BitLocker, LUKS) that is covered by the disk encryption.
 
 - **Through a jump host (tunnel)**: Thyrion logs in to the jump host with its
   password; the connection to the device behind it runs encrypted *through*
-  the jump host, so the jump host never sees the second password.
+  the jump host, so the jump host never sees the second password. The SFTP
+  browser sends no saved password for such a session: psftp would offer it
+  to the jump host as well.
 - **Through a device's command line**: Thyrion types the second device's
   `ssh` or `telnet` command and its password **into the first device**. The
   first device therefore sees that password. This is how the method works

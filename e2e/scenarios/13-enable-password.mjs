@@ -159,6 +159,21 @@ export const tests = [
     const entry = await app.invoke('vault_get_entry', { key: 'session:Access SW2' });
     assert.equal(entry.enable_secret, 'f1fth');
   }],
+
+  ['a "Send enable password" left from a failed enable goes away at SW2>', async ({ app, sw2 }) => {
+    // Clicked there, it typed the password at the prompt, with no question:
+    // on screen, run as a command, and in the device's history.
+    const chip = () => [...document.querySelectorAll('button')].some((x) => window.__e2e.visible(x) && x.textContent.includes('Send enable password'));
+    await typeLine(app, 'disable');
+    await waitUntil(() => !sw2.enabled, { what: 'SW2 back in user mode' });
+    await typeLine(app, 'enable');
+    await app.waitFor(chip, [], { what: 'the Send enable password chip' });
+    await typeLine(app, 'wrong'); // typed by hand
+    await app.waitForScreen('% Access denied');
+    await app.waitFor(() => ![...document.querySelectorAll('button')].some((x) => x.textContent.includes('Send enable password')), [], { what: 'the chip to go' });
+    assert.equal(sw2.enabled, false);
+    assert.ok(!sw2.lines.includes('f1fth'), 'the saved password was not sent');
+  }],
 ];
 
 /** The unlock dialog: a wrong master password is refused, the right one

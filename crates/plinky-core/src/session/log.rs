@@ -13,6 +13,8 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use super::autolog::Stamp;
+
 /// PuTTY's two useful logging modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -167,9 +169,10 @@ fn safe_file_part(name: &str) -> String {
     if trimmed.is_empty() { "session".to_string() } else { trimmed.to_string() }
 }
 
-/// `<logs dir>/<session>_<YYYY-MM-DD_HH-MM-SS>.log`, time in UTC.
-pub fn default_log_path(logs_dir: &Path, session_name: &str, unix_secs: u64) -> PathBuf {
-    let (y, mo, d, h, mi, s) = utc_parts(unix_secs);
+/// `<logs dir>/<session>_<YYYY-MM-DD_HH-MM-SS>.log`, in local time like the
+/// automatic logs ([`Stamp::now_local`]).
+pub fn default_log_path(logs_dir: &Path, session_name: &str, at: Stamp) -> PathBuf {
+    let Stamp { year: y, month: mo, day: d, hour: h, minute: mi, second: s } = at;
     logs_dir.join(format!(
         "{}_{y:04}-{mo:02}-{d:02}_{h:02}-{mi:02}-{s:02}.log",
         safe_file_part(session_name)
@@ -178,9 +181,11 @@ pub fn default_log_path(logs_dir: &Path, session_name: &str, unix_secs: u64) -> 
 
 /// PuTTY's log file name placeholders: `&Y &M &D &T &H &P &&`. A relative
 /// name is placed under `base`: PuTTY resolves it against its working
-/// directory, and Thyrion's is inside the read-only AppImage.
-pub fn expand_putty_log_name(template: &str, host: &str, port: u16, unix_secs: u64, base: &Path) -> PathBuf {
-    let (y, mo, d, h, mi, s) = utc_parts(unix_secs);
+/// directory, and Thyrion's is inside the read-only AppImage. The time is
+/// local, as PuTTY's `xlatlognam` takes it (`ltime()`): in UTC a daily
+/// `&Y&M&D` log changed day at the UTC midnight, not PuTTY's.
+pub fn expand_putty_log_name(template: &str, host: &str, port: u16, at: Stamp, base: &Path) -> PathBuf {
+    let Stamp { year: y, month: mo, day: d, hour: h, minute: mi, second: s } = at;
     let mut out = String::new();
     let mut chars = template.chars().peekable();
     while let Some(c) = chars.next() {
@@ -207,25 +212,11 @@ pub fn expand_putty_log_name(template: &str, host: &str, port: u16, unix_secs: u
     if p.is_absolute() { p } else { base.join(p) }
 }
 
-fn utc_parts(unix_secs: u64) -> (i64, u32, u32, u64, u64, u64) {
-    let days = (unix_secs / 86_400) as i64;
-    let rem = unix_secs % 86_400;
-    // Howard Hinnant's civil_from_days.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m, d, rem / 3600, rem % 3600 / 60, rem % 60)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const AT: Stamp = Stamp { year: 2026, month: 9, day: 26, hour: 16, minute: 20, second: 5 };
 
     #[test]
     fn printable_mode_keeps_text_and_drops_terminal_control() {
@@ -294,16 +285,15 @@ mod tests {
 
     #[test]
     fn default_names_are_safe_on_windows_and_sort_by_time() {
-        // 2026-09-26 16:20:05 UTC
-        let p = default_log_path(Path::new("/logs"), "Corp: Site/1 <core>", 1_790_439_605);
+        let p = default_log_path(Path::new("/logs"), "Corp: Site/1 <core>", AT);
         assert_eq!(p, Path::new("/logs/Corp_ Site_1 _core__2026-09-26_16-20-05.log"));
     }
 
     #[test]
     fn putty_placeholders_expand_and_relative_names_go_under_the_base() {
-        let p = expand_putty_log_name("putty-&H-&P-&Y&M&D-&T.log", "10.0.0.1", 22, 1_790_439_605, Path::new("/home/u"));
+        let p = expand_putty_log_name("putty-&H-&P-&Y&M&D-&T.log", "10.0.0.1", 22, AT, Path::new("/home/u"));
         assert_eq!(p, Path::new("/home/u/putty-10.0.0.1-22-20260926-162005.log"));
-        let abs = expand_putty_log_name("/var/log/x&&y.log", "h", 22, 0, Path::new("/home/u"));
+        let abs = expand_putty_log_name("/var/log/x&&y.log", "h", 22, AT, Path::new("/home/u"));
         assert_eq!(abs, Path::new("/var/log/x&y.log"));
     }
 }

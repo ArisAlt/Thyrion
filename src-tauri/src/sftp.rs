@@ -34,8 +34,11 @@ pub(crate) async fn sftp_target(
     password: Option<String>,
     vault_state: &VaultState,
 ) -> (Option<plinky_core::transport::plink::ExplicitTarget>, Option<String>, PasswordNote) {
-    let explicit = hostname.as_deref().is_some_and(|h| !h.is_empty());
-    if !explicit && withholds_password(putty_compat::sessions::read_session(session_name).ok().as_ref()) {
+    // Whether or not the page sends a host: a saved session still connects
+    // with -load (build_psftp_args), through its jump host. The SFTP pane
+    // and "Open SFTP" always send one, which skipped this check and offered
+    // the vault password to the jump host (bug hunt 2026-12-08).
+    if withholds_password(putty_compat::sessions::read_session(session_name).ok().as_ref()) {
         return (None, None, PasswordNote::ViaJumpHost);
     }
     let guard = vault_state.inner.lock().await;

@@ -221,9 +221,18 @@ pub fn run() {
             // is no reactor running" on startup. Tauri's wrapper dispatches
             // onto whatever runtime it's actually using instead of assuming
             // an ambient tokio::runtime::Handle is already current.
+            // Lagged is skipped, not the end: `while let Ok` stopped the loop
+            // for good after a burst, and no host-key or password dialog
+            // showed again until a restart.
             tauri::async_runtime::spawn(async move {
-                while let Ok(event) = rx.recv().await {
-                    let _ = app_handle.emit("session:prompt", &event);
+                loop {
+                    match rx.recv().await {
+                        Ok(event) => {
+                            let _ = app_handle.emit("session:prompt", &event);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
                 }
             });
             Ok(())

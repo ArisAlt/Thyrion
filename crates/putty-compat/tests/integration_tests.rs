@@ -84,7 +84,7 @@ fn test_legacy_session_filename_replaced_on_save() {
     write_session_in(dir.path(), &session).unwrap();
 
     assert!(!dir.path().join("db%2Bcache%40prod").exists());
-    let backup = fs::read_to_string(dir.path().join("db+cache@prod.bak")).unwrap();
+    let backup = fs::read_to_string(putty_compat::backup_dir(dir.path()).join("db+cache@prod")).unwrap();
     assert!(backup.contains("HostName=10.0.0.2"));
     let list = list_sessions_in(dir.path()).unwrap();
     assert_eq!(list.len(), 1);
@@ -154,13 +154,14 @@ fn test_round_trip_session_with_unknown_fields_and_backup() {
         Some("187,187,187")
     );
 
-    // 3. Second write triggers backup file creation (.bak)
+    // 3. Second write keeps the previous copy, outside the session names
     let mut updated = loaded.clone();
     updated.port_number = 2223;
     write_session_in(session_dir, &updated).expect("write session update failed");
 
-    let bak_file = session_dir.join(format!("{}.bak", escaped_name));
-    assert!(bak_file.exists(), ".bak backup file must be created on overwrite");
+    let bak_file = putty_compat::backup_dir(session_dir).join(&escaped_name);
+    assert!(bak_file.exists(), "a backup must be kept on overwrite");
+    assert!(!session_dir.join(format!("{}.bak", escaped_name)).exists());
 
     let re_read = read_session_in(session_dir, &session.name).expect("re-read updated session failed");
     assert_eq!(re_read.port_number, 2223);
@@ -377,4 +378,35 @@ fn a_folder_move_naming_a_missing_session_changes_nothing() {
     );
     assert!(result.is_err());
     assert_eq!(folder_of(dir.path(), "a"), "Old");
+}
+
+#[test]
+fn saving_a_session_never_overwrites_one_named_like_its_backup() {
+    let dir = tempdir().unwrap();
+    let r1 = PuttySession { name: "r1".into(), host_name: "10.0.0.1".into(), ..Default::default() };
+    let r1_bak = PuttySession { name: "r1.bak".into(), host_name: "10.9.9.9".into(), ..Default::default() };
+    write_session_in(dir.path(), &r1).unwrap();
+    write_session_in(dir.path(), &r1_bak).unwrap();
+    write_session_in(dir.path(), &PuttySession { host_name: "10.0.0.2".into(), ..r1.clone() }).unwrap();
+
+    // Kept, and plink -load still opens it. Beside "r1" it looks just like
+    // the backup an older Thyrion left there, so the list still leaves it out.
+    assert_eq!(read_session_in(dir.path(), "r1.bak").unwrap().host_name, "10.9.9.9");
+    // A session whose name ends in .bak, on its own, is listed.
+    write_session_in(dir.path(), &PuttySession { name: "old.bak".into(), ..Default::default() }).unwrap();
+    let names: Vec<String> = list_sessions_in(dir.path()).unwrap().into_iter().map(|s| s.name).collect();
+    assert!(names.contains(&"old.bak".to_string()), "{names:?}");
+}
+
+#[test]
+fn an_older_thyrions_backup_stays_hidden_and_moves_away_on_delete() {
+    let dir = tempdir().unwrap();
+    write_raw_session(dir.path(), "core", "10.0.0.1");
+    write_raw_session(dir.path(), "core.bak", "10.0.0.0");
+    let names: Vec<String> = list_sessions_in(dir.path()).unwrap().into_iter().map(|s| s.name).collect();
+    assert_eq!(names, vec!["core".to_string()]);
+
+    delete_session_in(dir.path(), "core").unwrap();
+    assert!(list_sessions_in(dir.path()).unwrap().is_empty(), "the old backup isn't a session");
+    assert!(putty_compat::backup_dir(dir.path()).join("core.bak").is_file(), "moved, not deleted");
 }

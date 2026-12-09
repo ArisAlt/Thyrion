@@ -148,5 +148,37 @@ export const tests = [
     }, [], { what: 'the session menu' });
     assert.ok(menu.top >= 0 && menu.bottom <= menu.h && menu.left >= 0 && menu.right <= menu.w,
       `the menu ${JSON.stringify(menu)} is inside the window`);
+    await app.key('Escape');
+  }],
+
+  ['Esc closes the find bar', async ({ app }) => {
+    // Esc did nothing: the key handler saw the find bar as always closed.
+    // (Ctrl+F typed in the terminal goes to the device, as in PuTTY.)
+    await app.run(() => document.body.click());
+    await app.run((e) => e.click([...document.querySelectorAll('button[title^="Find in Terminal"]')].find(e.visible)));
+    await app.waitFor(() => [...document.querySelectorAll('input[placeholder="Find in terminal…"]')].some((x) => window.__e2e.visible(x)), [], { what: 'the find bar' });
+    await app.waitFor(() => document.activeElement?.placeholder === 'Find in terminal…', [], { what: 'the find box to take the keyboard' });
+    await app.key('Escape');
+    await app.waitFor(() => ![...document.querySelectorAll('input[placeholder="Find in terminal…"]')].length, [], { what: 'the find bar to close' });
+  }],
+
+  ['Reset Layout goes back to one pane and leaves every tab connected', async ({ app }) => {
+    // It closed every tab but the first, live sessions included, unasked.
+    const before = await app.tabs();
+    assert.ok(before.length >= 2, `${before.length} tabs open`);
+    await app.run((e) => e.click(document.querySelector('button[title="Split View Vertically (Side by Side)"]')));
+    await sleep(300);
+    await app.run((e) => e.click(document.querySelector('button[aria-label="Settings"]')));
+    await app.waitFor(() => !!document.querySelector('[aria-label="Settings categories"]'), [], { what: 'Settings' });
+    await app.run((e) => e.click([...document.querySelectorAll('[role="tab"]')].find((x) => x.textContent.trim() === 'Advanced')));
+    await app.run((e) => e.click([...document.querySelectorAll('button')].find((x) => /Reset Layout/.test(x.textContent))));
+    await app.waitFor(() => [...document.querySelectorAll('button')].some((x) => /Reset!/.test(x.textContent)), [], { what: 'the reset to be done' });
+    await app.run((e) => e.click(document.querySelector('button[aria-label="Close settings"]')));
+    await app.waitFor(() => !document.querySelector('[aria-label="Settings categories"]'), [], { what: 'Settings to close' });
+    const after = await app.tabs();
+    assert.deepEqual(after.map((t) => t.title), before.map((t) => t.title), 'the same tabs');
+    const wasLive = before.filter((t) => t.status === 'live').map((t) => t.title);
+    assert.deepEqual(after.filter((t) => t.status === 'live').map((t) => t.title), wasLive, 'still connected');
+    assert.equal(await app.run(() => document.querySelector('button[title="Single Terminal View"]')?.className.includes('bg-sky-500/20')), true, 'one pane');
   }],
 ];

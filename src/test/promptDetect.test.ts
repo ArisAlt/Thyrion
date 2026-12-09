@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  classifyPasswordPrompt, appendRecentOutput, isUsernamePrompt, trackTypedInput, isPrivilegeCommand, TypedInput,
+  classifyPasswordPrompt, appendRecentOutput, isUsernamePrompt, trackTypedInput, isPrivilegeCommand, TypedInput, UNKNOWN_LINE, isCommandSubmission,
 } from '../services/promptDetect';
 
 describe('classifyPasswordPrompt', () => {
@@ -40,9 +40,18 @@ describe('network-device automation helpers', () => {
     expect(type(['e', 'n', '\x03', 's', 'h', '\r']).submitted?.line).toBe('sh');
   });
 
-  it('refuses to guess a line edited with arrow keys', () => {
+  it('refuses to guess a line edited with arrow keys, but counts it as a command', () => {
     // After an arrow key the visible line is unknowable -- never treat it as "enable".
-    expect(type(['e', 'n', '\x1b[D', 'x', '\r']).submitted).toBeNull();
+    const edited = type(['e', 'n', '\x1b[D', 'x', '\r']).submitted;
+    expect(edited?.line).toBe(UNKNOWN_LINE);
+    expect(isPrivilegeCommand(edited!.line)).toBe(false);
+    // Up + Enter re-runs `ssh admin@10.0.0.2` from a console: a command, so
+    // the console's automatic login no longer answers that ssh's Password:.
+    const recalled = type(['\x1b[A', '\r']).submitted;
+    expect(isCommandSubmission(recalled!.line, 'Router>')).toBe(true);
+    // ...but not at a login prompt, where it is the username or password.
+    expect(isCommandSubmission(recalled!.line, 'Username: ')).toBe(false);
+    expect(isCommandSubmission(recalled!.line, 'Password: ')).toBe(false);
   });
 
   it('recognises privilege commands, not look-alikes', () => {

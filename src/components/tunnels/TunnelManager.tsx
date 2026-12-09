@@ -1,14 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { TunnelEntry, PuttySession } from '../../types/session';
-import { readPuttySession, writePuttySession, parsePortForwardings, serializePortForwardings } from '../../services/tauriBridge';
+import {
+  readPuttySession, writePuttySession, parsePortForwardings, serializePortForwardings,
+  serializeDisabledForwardings, keptPortForwardings, DISABLED_FORWARDINGS_KEY,
+} from '../../services/tauriBridge';
 import { Network, Plus, ArrowRight, ShieldCheck, Power, Trash2, CheckCircle2, X } from 'lucide-react';
 
 interface TunnelManagerProps {
   sessionName: string;
   onClose?: () => void;
+  /** After a save: the app's session list holds the old PortForwardings,
+   *  and the session dialog saved them back over the new ones. */
+  onSaved?: () => void;
 }
 
-export const TunnelManager: React.FC<TunnelManagerProps> = ({ sessionName, onClose }) => {
+export const TunnelManager: React.FC<TunnelManagerProps> = ({ sessionName, onClose, onSaved }) => {
   const [session, setSession] = useState<PuttySession | null>(null);
   const [tunnels, setTunnels] = useState<TunnelEntry[]>([]);
   const [savedNotification, setSavedNotification] = useState<string | null>(null);
@@ -41,13 +47,7 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ sessionName, onClo
     const sess = await readPuttySession(sessionName);
     if (sess) {
       setSession(sess);
-      const rawForwardings = sess.extra?.PortForwardings;
-      if (rawForwardings) {
-        const parsed = parsePortForwardings(rawForwardings, sessionName);
-        setTunnels(parsed);
-      } else {
-        setTunnels([]);
-      }
+      setTunnels(parsePortForwardings(sess.extra?.PortForwardings, sessionName, sess.extra?.[DISABLED_FORWARDINGS_KEY]));
       return;
     }
     setTunnels([]);
@@ -57,18 +57,19 @@ export const TunnelManager: React.FC<TunnelManagerProps> = ({ sessionName, onClo
     setTunnels(updatedTunnels);
     if (!session) return;
 
-    const serialized = serializePortForwardings(updatedTunnels);
-    const updatedSession: PuttySession = {
-      ...session,
-      extra: {
-        ...(session.extra || {}),
-        PortForwardings: serialized,
-      },
-    };
+    // Read again now: the copy from when this screen opened wrote back
+    // whatever else was changed in the session since (its host, say).
+    const current = (await readPuttySession(sessionName)) ?? session;
+    const extra = { ...(current.extra || {}) };
+    extra.PortForwardings = serializePortForwardings(updatedTunnels, keptPortForwardings(current.extra?.PortForwardings));
+    // Set even when empty: a value left out of extra may stay in the store.
+    extra[DISABLED_FORWARDINGS_KEY] = serializeDisabledForwardings(updatedTunnels);
+    const updatedSession: PuttySession = { ...current, extra };
 
     const ok = await writePuttySession(updatedSession);
     if (ok) {
       setSession(updatedSession);
+      onSaved?.();
       setSavedNotification(`Saved ${updatedTunnels.filter(t => t.active).length} forward(s) to PuTTY session`);
       setTimeout(() => setSavedNotification(null), 3500);
     }
