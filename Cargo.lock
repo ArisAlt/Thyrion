@@ -4620,7 +4620,7 @@ dependencies = [
 
 [[package]]
 name = "thyrion"
-version = "0.2.20"
+version = "0.2.21"
 dependencies = [
  "libc",
  "plinky-core",

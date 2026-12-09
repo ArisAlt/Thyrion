@@ -16,7 +16,8 @@ is also the notes on its page under
   When you typed a console's password by hand, or an enable failed with
   "% Access denied", the chip stayed on screen at `Router>`. Clicking it
   typed the password at the prompt, visibly and into the device's history,
-  without the usual "type it anyway?" question.
+  without the usual "type it anyway?" question. It also goes when another
+  login prompt replaces the password prompt, such as `login as:`.
 - **A command you bring back with the Up arrow counts as a command.** On a
   console with automatic login, running `ssh` again with Up and Enter let the
   console's saved password answer that ssh's password prompt.
@@ -28,15 +29,18 @@ is also the notes on its page under
   file locked by antivirus) is no longer kept in memory as if it had been.
 - **Saving a session on Linux no longer overwrites another session.** The
   backup of the previous settings went to `<name>.bak`, which is also where a
-  session named "<name>.bak" lives. Backups now go to a hidden
-  `.thyrion-backups` folder in PuTTY's sessions folder, and a session whose
-  name ends in `.bak` is listed.
+  session named "<name>.bak" lives, and such a session was missing from the
+  list. Backups now go to a hidden `.thyrion-backups` folder in PuTTY's
+  sessions folder. The first save moves the old `.bak` copies there too, and
+  every session is listed, whatever its name.
 - **Tunnels:**
   - Switching a tunnel off keeps it, ready to switch on again. It used to
     be deleted.
   - PuTTY's listen address (`127.0.0.1:8080`), its IPv4/IPv6-only forms and
     IPv6 destinations survive a save.
-  - Saving tunnels no longer brings back old session settings.
+  - Saving tunnels no longer brings back old session settings, and
+    switching tabs with the Tunnels screen open no longer copies one
+    session's tunnels into another.
 - **Cancelling a connection stays cancelled.** Switching to another tab and
   back started the connection again on its own.
 - **Reset Layout keeps your tabs.** It went back to one pane, but it also
@@ -49,6 +53,8 @@ is also the notes on its page under
 - **PuTTY log file names use your local time**, as PuTTY does: `&Y&M&D` and
   `&T` were in UTC.
 - **The cursor style is remembered**, and it starts as a block, as in PuTTY.
+- **serde is updated**: the version Thyrion used was withdrawn from
+  crates.io.
 
 ## v0.2.20
 
