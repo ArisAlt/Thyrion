@@ -416,17 +416,24 @@ mod tests {
         assert!(VaultHeader::from_bytes(&h.to_bytes()).is_ok());
     }
 
+    /// A master password made at run time, not written in the source
+    /// (CodeQL flags hard-coded ones).
+    fn throwaway_password(tag: &str) -> String {
+        format!("{tag}-{}", std::process::id())
+    }
+
     #[test]
     fn creating_a_vault_where_one_exists_is_refused_and_keeps_it() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("vault.bin");
-        let mut v = Vault::create_fast(&path, "correct horse").unwrap();
+        let master = throwaway_password("first");
+        let mut v = Vault::create_fast(&path, &master).unwrap();
         v.set("session:core", "pw");
         v.save().unwrap();
-        let Err(err) = Vault::create_fast(&path, "new password") else { panic!("created over a vault") };
+        let Err(err) = Vault::create_fast(&path, &throwaway_password("second")) else { panic!("created over a vault") };
         let err = err.to_string();
         assert!(err.contains("already exists"), "{err}");
-        let kept = Vault::load(&path, "correct horse").unwrap();
+        let kept = Vault::load(&path, &master).unwrap();
         assert!(kept.get_entry("session:core").is_some());
     }
 
@@ -434,7 +441,7 @@ mod tests {
     fn a_change_whose_save_fails_is_undone_in_memory() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("vault.bin");
-        let mut v = Vault::create_fast(&path, "correct horse").unwrap();
+        let mut v = Vault::create_fast(&path, &throwaway_password("undo")).unwrap();
         v.change_and_save(|v| v.set("kept", "a")).unwrap();
         // A save that can't write: the vault's path is now a directory.
         std::fs::remove_file(&path).unwrap();
