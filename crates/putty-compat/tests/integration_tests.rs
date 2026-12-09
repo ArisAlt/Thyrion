@@ -389,9 +389,10 @@ fn saving_a_session_never_overwrites_one_named_like_its_backup() {
     write_session_in(dir.path(), &r1_bak).unwrap();
     write_session_in(dir.path(), &PuttySession { host_name: "10.0.0.2".into(), ..r1.clone() }).unwrap();
 
-    // Kept, and plink -load still opens it. Beside "r1" it looks just like
-    // the backup an older Thyrion left there, so the list still leaves it out.
+    // Kept, and listed beside "r1".
     assert_eq!(read_session_in(dir.path(), "r1.bak").unwrap().host_name, "10.9.9.9");
+    let names: Vec<String> = list_sessions_in(dir.path()).unwrap().into_iter().map(|s| s.name).collect();
+    assert!(names.contains(&"r1".to_string()) && names.contains(&"r1.bak".to_string()), "{names:?}");
     // A session whose name ends in .bak, on its own, is listed.
     write_session_in(dir.path(), &PuttySession { name: "old.bak".into(), ..Default::default() }).unwrap();
     let names: Vec<String> = list_sessions_in(dir.path()).unwrap().into_iter().map(|s| s.name).collect();
@@ -399,14 +400,25 @@ fn saving_a_session_never_overwrites_one_named_like_its_backup() {
 }
 
 #[test]
-fn an_older_thyrions_backup_stays_hidden_and_moves_away_on_delete() {
+fn an_older_thyrions_backups_stay_hidden_then_move_away_at_the_first_save() {
     let dir = tempdir().unwrap();
     write_raw_session(dir.path(), "core", "10.0.0.1");
     write_raw_session(dir.path(), "core.bak", "10.0.0.0");
+    write_raw_session(dir.path(), "edge", "10.0.0.2");
+    write_raw_session(dir.path(), "edge.bak", "10.0.0.3");
     let names: Vec<String> = list_sessions_in(dir.path()).unwrap().into_iter().map(|s| s.name).collect();
-    assert_eq!(names, vec!["core".to_string()]);
+    assert_eq!(names, vec!["core".to_string(), "edge".to_string()]);
 
+    // Any save moves every old backup out, at once.
+    write_session_in(dir.path(), &PuttySession { name: "other".into(), ..Default::default() }).unwrap();
+    let backups = putty_compat::backup_dir(dir.path());
+    assert!(backups.join("core.bak").is_file() && backups.join("edge.bak").is_file(), "moved, not deleted");
+    assert!(!dir.path().join("core.bak").exists());
+
+    // From then on a .bak file is a session, beside its namesake or not.
+    write_raw_session(dir.path(), "core.bak", "10.9.9.9");
+    let names: Vec<String> = list_sessions_in(dir.path()).unwrap().into_iter().map(|s| s.name).collect();
+    assert!(names.contains(&"core.bak".to_string()), "{names:?}");
     delete_session_in(dir.path(), "core").unwrap();
-    assert!(list_sessions_in(dir.path()).unwrap().is_empty(), "the old backup isn't a session");
-    assert!(putty_compat::backup_dir(dir.path()).join("core.bak").is_file(), "moved, not deleted");
+    assert_eq!(read_session_in(dir.path(), "core.bak").unwrap().host_name, "10.9.9.9", "deleting core leaves it");
 }

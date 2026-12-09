@@ -174,13 +174,41 @@ pub fn backup_dir(dir: &Path) -> PathBuf {
     dir.join(".thyrion-backups")
 }
 
-/// A `<file>.bak` that Thyrion before v0.2.21 made beside `<file>`: hidden
-/// while that session is there. With no `<file>` it is a session of its
-/// own (or an orphan backup), and is listed.
+/// Marks a sessions directory whose old backups were moved out (below).
+const LEGACY_BACKUPS_MOVED: &str = ".legacy-bak-moved";
+
+/// A `<file>.bak` that Thyrion before v0.2.21 made beside `<file>`. Until
+/// [`move_legacy_backups`] has run, it is hidden while that session is
+/// there; after, every `.bak` file is a session of its own and is listed, so
+/// a real "foo.bak" beside "foo" shows too.
 fn is_legacy_backup(dir: &Path, file_name: &str) -> bool {
-    file_name
-        .strip_suffix(".bak")
-        .is_some_and(|base| !base.is_empty() && dir.join(base).is_file())
+    !backup_dir(dir).join(LEGACY_BACKUPS_MOVED).exists()
+        && file_name
+            .strip_suffix(".bak")
+            .is_some_and(|base| !base.is_empty() && dir.join(base).is_file())
+}
+
+/// Once per sessions directory, before Thyrion first writes or deletes in
+/// it: moves the `<file>.bak` copies an older Thyrion left beside `<file>`
+/// into [`backup_dir`], then marks the directory, so that from then on a
+/// `.bak` file is always taken for a session. Best effort: on failure the
+/// old copies stay hidden as before, and it is tried again next time.
+fn move_legacy_backups(dir: &Path) {
+    let backups = backup_dir(dir);
+    if backups.join(LEGACY_BACKUPS_MOVED).exists() || fs::create_dir_all(&backups).is_err() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut all_moved = true;
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+        if entry.path().is_file() && is_legacy_backup(dir, &name) && fs::rename(entry.path(), backups.join(&name)).is_err() {
+            all_moved = false;
+        }
+    }
+    if all_moved {
+        let _ = fs::write(backups.join(LEGACY_BACKUPS_MOVED), b"");
+    }
 }
 
 pub fn list_sessions_in(dir: &Path) -> Result<Vec<SessionRef>> {
@@ -325,6 +353,7 @@ pub fn write_session_in(dir: &Path, session: &PuttySession) -> Result<()> {
         source: e,
     })?;
 
+    move_legacy_backups(dir);
     let filename = escape_session_name(&session.name);
     let target_path = dir.join(&filename);
     // Normally target_path, but a legacy file that couldn't be moved yet is
@@ -446,24 +475,18 @@ pub fn delete_session(name: &str) -> Result<()> {
 /// Removes the session file, as PuTTY's own delete does, and a legacy-named
 /// file for the same name too: left behind, it would list the session again
 /// with its old settings. A `.bak` an older Thyrion left beside it is moved
-/// to [`backup_dir`]: it would now be listed as a session "<name>.bak".
+/// to [`backup_dir`] first ([`move_legacy_backups`]).
 pub fn delete_session_in(dir: &Path, name: &str) -> Result<()> {
+    move_legacy_backups(dir);
     let mut filenames = vec![escape_session_name(name), legacy_session_filename(name)];
     filenames.dedup();
     let mut deleted = false;
     for filename in filenames {
-        let path = dir.join(&filename);
+        let path = dir.join(filename);
         match fs::remove_file(&path) {
             Ok(()) => deleted = true,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(PuttyCompatError::Io { path, source: e }),
-        }
-        let old_backup = dir.join(format!("{filename}.bak"));
-        if old_backup.is_file() {
-            let backups = backup_dir(dir);
-            if fs::create_dir_all(&backups).is_ok() {
-                let _ = fs::rename(&old_backup, backups.join(format!("{filename}.bak")));
-            }
         }
     }
     if !deleted {

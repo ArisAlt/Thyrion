@@ -665,7 +665,10 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       } else if (status === 'preauth') {
         // The prompt is noticed as well, for the vault's offer.
         onUpdateTab(tab.id, { status: 'preauth' });
+        // Another login prompt now ("login as:", "Passphrase for key"): the
+        // chip of the password prompt before it would answer it.
         if (promptKind) showPrompt(promptKind);
+        else if (detectedPromptRef.current !== null) showPrompt(null);
       } else if (status === 'live') {
         if (!reachedLiveRef.current && live) addEventLog(isLocalSession ? 'Shell ready' : 'Connected', 'success');
         onUpdateTab(tab.id, { status: 'live' }); // a no-op once it is (tabUpdate.ts)
