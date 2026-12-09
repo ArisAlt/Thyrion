@@ -37,6 +37,7 @@ export const TerminalSearchBar: React.FC<{
       onChange={(e) => onQueryChange(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') onFind(e.shiftKey ? 'prev' : 'next');
+        else if (e.key === 'Escape') { e.preventDefault(); onClose(); }
       }}
       className="w-44 bg-plinky-950 border border-plinky-700 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-sky-500"
     />

@@ -7,6 +7,7 @@ import {
 import { isPrivilegeCommand, consoleLoginAction, TypedInput } from '../../services/promptDetect';
 import { consoleLoginState, ConsoleLoginState } from '../../services/consoleLogin';
 import { SESSION_SAVED_EVENT, SessionSavedDetail } from '../../services/appEvents';
+import { sameSessionName } from '../../services/tabUpdate';
 import { readClipboard, writeClipboard } from '../../services/clipboard';
 import { AddEventLog } from './TerminalLogDialogs';
 
@@ -58,7 +59,7 @@ export function useTerminalVault(tab: TerminalTab, isLocalSession: boolean, addE
     // entry it uses may have changed.
     const onSaved = (e: Event) => {
       const detail = (e as CustomEvent<SessionSavedDetail>).detail;
-      if (detail?.name !== tab.sessionName) return;
+      if (!detail || !sameSessionName(detail.name, tab.sessionName)) return;
       savedAutoEnableRef.current = detail.autoEnable;
       void refreshVault();
     };

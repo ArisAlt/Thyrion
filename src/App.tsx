@@ -117,7 +117,19 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
-  const [terminalCursorStyle, setTerminalCursorStyle] = useState<'block' | 'bar' | 'underline'>('bar');
+  // Remembered, and a block by default as in PuTTY: it was a bar, and the
+  // choice in Settings was lost at the next start.
+  type CursorStyle = 'block' | 'bar' | 'underline';
+  const [terminalCursorStyle, setTerminalCursorStyleState] = useState<CursorStyle>(() => {
+    try {
+      const saved = localStorage.getItem('plinky_cursor_style');
+      return saved === 'bar' || saved === 'underline' || saved === 'block' ? saved : 'block';
+    } catch { return 'block'; }
+  });
+  const setTerminalCursorStyle = (style: CursorStyle) => {
+    setTerminalCursorStyleState(style);
+    try { localStorage.setItem('plinky_cursor_style', style); } catch { /* not remembered */ }
+  };
   // The session picked with a session's SFTP button. Without one, SFTP
   // follows the active terminal tab. (It used to default to a hardcoded
   // demo server, 192.0.2.10, that nobody could reach.)
@@ -163,14 +175,13 @@ export const App: React.FC = () => {
     setActiveTabId(newTab.id);
   };
 
+  // Back to one pane, with the panes' picks cleared; the layout is saved
+  // again from this by the effect below. It closed every tab but the first
+  // too, live sessions included, with no question, which the setting's own
+  // text ("restores default single layout") never said.
   const handleResetLayout = () => {
-    localStorage.removeItem('plinky_workbench_layout_v1');
     setLayoutMode('single');
-    if (tabs.length > 1) {
-      tabs.slice(1).forEach(t => closeTerminalSession(t.id));
-      setTabs([tabs[0]]);
-      setActiveTabId(tabs[0].id);
-    }
+    setPaneSlots(Array(PANE_SLOTS).fill(null));
   };
 
   // Load PuTTY sessions and restored layout on startup
@@ -1137,6 +1148,7 @@ export const App: React.FC = () => {
             <TunnelManager 
               sessionName={activeTab?.sessionName || 'Default'} 
               onClose={() => setActiveView('sessions')}
+              onSaved={() => void reloadSessions()}
             />
           )}
 

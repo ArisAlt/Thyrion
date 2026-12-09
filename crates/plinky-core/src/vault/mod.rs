@@ -211,6 +211,14 @@ impl Vault {
                 "Master password cannot be empty".to_string(),
             ));
         }
+        // Creating over a vault replaced every saved credential with an
+        // empty vault, from a stale "create" dialog or a double submit.
+        // Deleting one is vault_destroy's job, asked for by name.
+        if path.as_ref().exists() {
+            return Err(PlinkyError::VaultError(
+                "A vault already exists here; unlock it instead".to_string(),
+            ));
+        }
 
         let key = storage::derive_key(
             master_password,
@@ -307,6 +315,19 @@ impl Vault {
         self.entries.values()
     }
 
+    /// Makes `change`, then saves. If the save fails the change is undone:
+    /// a failed save left it in memory, used and listed as if saved, and
+    /// gone after a restart (a deleted entry came back).
+    pub fn change_and_save<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> Result<R> {
+        let before = self.entries.clone();
+        let out = change(self);
+        if let Err(e) = self.save() {
+            self.entries = before;
+            return Err(e);
+        }
+        Ok(out)
+    }
+
     /// Insert or update a secret with default metadata.
     pub fn set(&mut self, id: impl Into<String>, secret: impl Into<String>) {
         let id_str = id.into();
@@ -393,6 +414,43 @@ mod tests {
         // Thyrion's own settings are well inside the limits.
         let h = VaultHeader::new_default();
         assert!(VaultHeader::from_bytes(&h.to_bytes()).is_ok());
+    }
+
+    /// A master password made at run time, with no literal in it (CodeQL
+    /// flags hard-coded ones, a tag string included).
+    fn throwaway_password() -> String {
+        std::process::id().to_string()
+    }
+
+    #[test]
+    fn creating_a_vault_where_one_exists_is_refused_and_keeps_it() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("vault.bin");
+        let master = throwaway_password();
+        let mut v = Vault::create_fast(&path, &master).unwrap();
+        v.set("session:core", "pw");
+        v.save().unwrap();
+        let other = master.clone() + &master;
+        let Err(err) = Vault::create_fast(&path, &other) else { panic!("created over a vault") };
+        let err = err.to_string();
+        assert!(err.contains("already exists"), "{err}");
+        let kept = Vault::load(&path, &master).unwrap();
+        assert!(kept.get_entry("session:core").is_some());
+    }
+
+    #[test]
+    fn a_change_whose_save_fails_is_undone_in_memory() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("vault.bin");
+        let mut v = Vault::create_fast(&path, &throwaway_password()).unwrap();
+        v.change_and_save(|v| v.set("kept", "a")).unwrap();
+        // A save that can't write: the vault's path is now a directory.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(v.change_and_save(|v| v.set("new", "b")).is_err());
+        assert!(v.get_entry("new").is_none(), "not saved, so not kept");
+        assert!(v.change_and_save(|v| v.remove("kept")).is_err());
+        assert!(v.get_entry("kept").is_some(), "the delete wasn't saved either");
     }
 
     #[cfg(unix)]

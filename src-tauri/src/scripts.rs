@@ -224,6 +224,12 @@ pub fn start(
                 match stdout.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => loop {
+                        // After Stop, what the script had already printed
+                        // stays in the pipe: typed after the Ctrl+C, it ran
+                        // the commands the user meant to cancel.
+                        if stopped.load(Ordering::Relaxed) {
+                            break 'read;
+                        }
                         match registry.write_input(&id, &buf[..n]) {
                             Ok(()) => break,
                             // The session has more waiting than it takes:

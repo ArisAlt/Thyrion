@@ -43,6 +43,9 @@ export interface TerminalTab {
   /** Brought back at startup without connecting (a serial line: see
    *  layoutPersistence.opensAtStartup); connects when the user asks. */
   deferConnect?: boolean;
+  /** The user cancelled its connection: coming back to the tab doesn't
+   *  connect again by itself; Reconnect does. */
+  connectCancelled?: boolean;
   /** Brought back from the saved layout at startup, not opened by the user
    *  just now: it doesn't take the keyboard from a field being typed in. */
   restoredAtStartup?: boolean;
@@ -57,6 +60,10 @@ export interface TunnelEntry {
   active: boolean;
   sessionName: string;
   bytesTransferred?: number;
+  /** PuTTY's listen address before the source port (`L127.0.0.1:8080=`). */
+  listenAddress?: string;
+  /** PuTTY's IPv4-only / IPv6-only prefix (`4L8080=`, `6D1080`). */
+  family?: '4' | '6';
 }
 
 export interface SftpFileEntry {

@@ -158,64 +158,91 @@ function normalizeSession(raw: any): PuttySession {
   };
 }
 
-export function parsePortForwardings(raw: string | undefined, sessionName: string): TunnelEntry[] {
-  if (!raw || !raw.trim()) return [];
-  const entries: TunnelEntry[] = [];
-  const items = raw.split(',').map(s => s.trim()).filter(Boolean);
-  
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const typeChar = item[0]?.toUpperCase();
-    const rest = item.slice(1);
-    
-    if (typeChar === 'D') {
-      const port = parseInt(rest.replace('=', ''), 10);
-      if (port) {
-        entries.push({
-          id: `tunnel-${sessionName}-${i}`,
-          type: 'Dynamic',
-          srcPort: port,
-          active: true,
-          sessionName,
-          bytesTransferred: 0,
-        });
-      }
-    } else if (typeChar === 'L' || typeChar === 'R') {
-      const type = typeChar === 'L' ? 'Local' : 'Remote';
-      const [srcPart, destPart] = rest.split('=');
-      const srcPort = parseInt(srcPart, 10);
-      if (srcPort && destPart) {
-        const [destHost, destPortStr] = destPart.split(':');
-        const destPort = parseInt(destPortStr, 10);
-        entries.push({
-          id: `tunnel-${sessionName}-${i}`,
-          type,
-          srcPort,
-          destHost: destHost || 'localhost',
-          destPort: destPort || 80,
-          active: true,
-          sessionName,
-          bytesTransferred: 0,
-        });
-      }
-    }
+/** Thyrion's own session value for the tunnels switched off: PuTTY has no
+ *  "off", and leaving them out of PortForwardings deleted them for good. */
+export const DISABLED_FORWARDINGS_KEY = 'ThyrionDisabledPortForwardings';
+
+/** `host:port` or `[v6]:port` -> [host, port]; the port is after the last colon. */
+function splitHostPort(text: string): [string, number] | null {
+  const colon = text.lastIndexOf(':');
+  if (colon < 0) return null;
+  const port = Number(text.slice(colon + 1));
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  return [text.slice(0, colon), port];
+}
+
+/** One PuTTY forwarding (`[4|6]L|R|D[addr:]port[=host:port]`), or null if
+ *  it can't be read: such items are kept as they are (keptPortForwardings). */
+function parseForwarding(item: string, sessionName: string, id: string, active: boolean): TunnelEntry | null {
+  let rest = item;
+  let family: '4' | '6' | undefined;
+  if (rest[0] === '4' || rest[0] === '6') {
+    family = rest[0];
+    rest = rest.slice(1);
   }
+  const typeChar = rest[0]?.toUpperCase();
+  rest = rest.slice(1);
+  const eq = rest.indexOf('=');
+  const src = eq < 0 ? rest : rest.slice(0, eq);
+  const dest = eq < 0 ? '' : rest.slice(eq + 1);
+  // "8080" or "127.0.0.1:8080" / "[::1]:8080" with a listen address.
+  const srcHostPort = /^\d+$/.test(src) ? (['', Number(src)] as [string, number]) : splitHostPort(src);
+  if (!srcHostPort || srcHostPort[1] <= 0 || srcHostPort[1] > 65535) return null;
+  const [listenAddress, srcPort] = srcHostPort;
+  const base = {
+    id, srcPort, active, sessionName, bytesTransferred: 0,
+    ...(listenAddress ? { listenAddress } : {}),
+    ...(family ? { family } : {}),
+  };
+  if (typeChar === 'D') {
+    return dest ? null : { ...base, type: 'Dynamic' };
+  }
+  if (typeChar !== 'L' && typeChar !== 'R') return null;
+  const destHostPort = splitHostPort(dest);
+  if (!destHostPort || !destHostPort[0]) return null;
+  return { ...base, type: typeChar === 'L' ? 'Local' : 'Remote', destHost: destHostPort[0], destPort: destHostPort[1] };
+}
+
+function forwardingItems(raw: string | undefined): string[] {
+  return (raw ?? '').split(',').map(s => s.trim()).filter(Boolean);
+}
+
+/** The tunnels of a session: PuTTY's PortForwardings (on) and Thyrion's
+ *  DISABLED_FORWARDINGS_KEY (off). */
+export function parsePortForwardings(raw: string | undefined, sessionName: string, disabledRaw?: string): TunnelEntry[] {
+  const entries: TunnelEntry[] = [];
+  forwardingItems(raw).forEach((item, i) => {
+    const t = parseForwarding(item, sessionName, `tunnel-${sessionName}-${i}`, true);
+    if (t) entries.push(t);
+  });
+  forwardingItems(disabledRaw).forEach((item, i) => {
+    const t = parseForwarding(item, sessionName, `tunnel-${sessionName}-off-${i}`, false);
+    if (t) entries.push(t);
+  });
   return entries;
 }
 
-export function serializePortForwardings(entries: TunnelEntry[]): string {
-  const parts: string[] = [];
-  for (const t of entries) {
-    if (!t.active) continue;
-    if (t.type === 'Dynamic') {
-      parts.push(`D${t.srcPort}`);
-    } else if (t.type === 'Local') {
-      parts.push(`L${t.srcPort}=${t.destHost || 'localhost'}:${t.destPort || 80}`);
-    } else if (t.type === 'Remote') {
-      parts.push(`R${t.srcPort}=${t.destHost || '127.0.0.1'}:${t.destPort || 80}`);
-    }
-  }
-  return parts.join(',');
+/** The items of PortForwardings that parsePortForwardings can't read: written
+ *  back as they are, not dropped on the next save. */
+export function keptPortForwardings(raw: string | undefined): string[] {
+  return forwardingItems(raw).filter(item => !parseForwarding(item, '', '', true));
+}
+
+function forwardingText(t: TunnelEntry): string {
+  const src = `${t.family ?? ''}${t.type[0]}${t.listenAddress ? `${t.listenAddress}:` : ''}${t.srcPort}`;
+  if (t.type === 'Dynamic') return src;
+  return `${src}=${t.destHost || (t.type === 'Local' ? 'localhost' : '127.0.0.1')}:${t.destPort || 80}`;
+}
+
+/** PortForwardings for the tunnels switched on, with the items Thyrion
+ *  couldn't read kept as they were. */
+export function serializePortForwardings(entries: TunnelEntry[], kept: string[] = []): string {
+  return [...entries.filter(t => t.active).map(forwardingText), ...kept].join(',');
+}
+
+/** DISABLED_FORWARDINGS_KEY's value: the tunnels switched off. */
+export function serializeDisabledForwardings(entries: TunnelEntry[]): string {
+  return entries.filter(t => !t.active).map(forwardingText).join(',');
 }
 
 export async function listPuttySessions(): Promise<PuttySession[]> {

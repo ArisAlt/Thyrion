@@ -141,7 +141,7 @@ references are to that code and drift as it changes; the names don't.
 - **Pre-auth:** output before the login is over is capped at 64 KiB.
 - **Paste:** a missing echo times out after 10 s, and Cancel stops it
   mid-paste.
-- **Saving a session:** writes a `.bak`, then replaces the file in one step.
+- **Saving a session:** copies the old file into `.thyrion-backups/` (a hidden folder PuTTY skips, so a backup never takes a session's name), then replaces the file in one step.
   A save that fails keeps the editor open with the reason (PR #25).
 - **A session's end:** comes from the backend (`session:ended`, and
   Thyrion's own closing notices). plink's `FATAL ERROR:` counts only before

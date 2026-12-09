@@ -311,9 +311,11 @@ pub(crate) async fn vault_create(
     master_password: String,
 ) -> Result<(), String> {
     let path = resolve_vault_path(&app, &state);
+    // Under the lock, so a double submit can't create twice; Vault::create
+    // refuses a path where a vault exists.
+    let mut guard = state.inner.lock().await;
     let vault = Vault::create(&path, &master_password)
         .map_err(|e| format!("Failed to create vault: {e}"))?;
-    let mut guard = state.inner.lock().await;
     *guard = Some(vault);
     Ok(())
 }
@@ -349,8 +351,9 @@ pub(crate) async fn vault_set(
 ) -> Result<(), String> {
     let mut guard = state.inner.lock().await;
     let vault = guard.as_mut().ok_or_else(|| "Vault is locked".to_string())?;
-    vault.set(&key, &secret);
-    vault.save().map_err(|e| format!("Failed to save vault: {e}"))?;
+    vault
+        .change_and_save(|v| v.set(&key, &secret))
+        .map_err(|e| format!("Failed to save vault: {e}"))?;
     Ok(())
 }
 
@@ -479,8 +482,9 @@ pub(crate) async fn vault_set_entry(
 ) -> Result<(), String> {
     let mut guard = state.inner.lock().await;
     let vault = guard.as_mut().ok_or_else(|| "Vault is locked".to_string())?;
-    vault.set_entry(entry);
-    vault.save().map_err(|e| format!("Failed to save vault: {e}"))?;
+    vault
+        .change_and_save(|v| v.set_entry(entry))
+        .map_err(|e| format!("Failed to save vault: {e}"))?;
     Ok(())
 }
 
@@ -488,11 +492,13 @@ pub(crate) async fn vault_set_entry(
 pub(crate) async fn vault_delete(state: State<'_, VaultState>, key: String) -> Result<bool, String> {
     let mut guard = state.inner.lock().await;
     let vault = guard.as_mut().ok_or_else(|| "Vault is locked".to_string())?;
-    let removed = vault.remove(&key).is_some();
-    if removed {
-        vault.save().map_err(|e| format!("Failed to save vault: {e}"))?;
+    if vault.get_entry(&key).is_none() {
+        return Ok(false);
     }
-    Ok(removed)
+    vault
+        .change_and_save(|v| v.remove(&key))
+        .map_err(|e| format!("Failed to save vault: {e}"))?;
+    Ok(true)
 }
 
 #[tauri::command]

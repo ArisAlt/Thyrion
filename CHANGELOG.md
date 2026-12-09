@@ -4,6 +4,52 @@ What changed in each Thyrion release, newest first. Each version's section
 is also the notes on its page under
 [Releases](https://github.com/ArisAlt/Thyrion/releases).
 
+## v0.2.21
+
+**Fixed**
+
+- **SFTP no longer offers your saved password to a jump host.** v0.2.18
+  stopped this for sessions that go through PuTTY's SSH jump host, but the
+  session list's "Open SFTP" and the SFTP pane skipped that check, so the
+  vault password of the final server was offered to the jump host too.
+- **A "Send password" chip no longer stays up after the prompt has gone.**
+  When you typed a console's password by hand, or an enable failed with
+  "% Access denied", the chip stayed on screen at `Router>`. Clicking it
+  typed the password at the prompt, visibly and into the device's history,
+  without the usual "type it anyway?" question.
+- **A command you bring back with the Up arrow counts as a command.** On a
+  console with automatic login, running `ssh` again with Up and Enter let the
+  console's saved password answer that ssh's password prompt.
+- **Stop ends a script's typing at once.** Commands the script had already
+  printed were still typed into the session after Stop and its Ctrl+C.
+- **The vault can't be replaced by a new empty one.** Creating a vault where
+  one exists is refused, so a stale "create" dialog or a double click can't
+  wipe your saved passwords. A change that can't be saved (a full disk, a
+  file locked by antivirus) is no longer kept in memory as if it had been.
+- **Saving a session on Linux no longer overwrites another session.** The
+  backup of the previous settings went to `<name>.bak`, which is also where a
+  session named "<name>.bak" lives. Backups now go to a hidden
+  `.thyrion-backups` folder in PuTTY's sessions folder, and a session whose
+  name ends in `.bak` is listed.
+- **Tunnels:**
+  - Switching a tunnel off keeps it, ready to switch on again. It used to
+    be deleted.
+  - PuTTY's listen address (`127.0.0.1:8080`), its IPv4/IPv6-only forms and
+    IPv6 destinations survive a save.
+  - Saving tunnels no longer brings back old session settings.
+- **Cancelling a connection stays cancelled.** Switching to another tab and
+  back started the connection again on its own.
+- **Reset Layout keeps your tabs.** It went back to one pane, but it also
+  closed every tab except the first, live sessions included.
+- **SFTP starts in the right folder when you switch servers.** It kept the
+  previous server's folder.
+- **Esc closes the find bar.**
+- **Host-key and password dialogs keep showing after a burst of prompts.**
+  Before, they could stop until Thyrion was restarted.
+- **PuTTY log file names use your local time**, as PuTTY does: `&Y&M&D` and
+  `&T` were in UTC.
+- **The cursor style is remembered**, and it starts as a block, as in PuTTY.
+
 ## v0.2.20
 
 **New**
