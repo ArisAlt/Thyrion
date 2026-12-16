@@ -11,7 +11,8 @@ is also the notes on its page under
 - **Saving a session under a new name no longer changes the old session's
   password.** The copy kept the old session's vault entry, so a new password
   typed for it was written over the old one. The copy now gets an entry of
-  its own, and changing a password that several sessions share asks first.
+  its own. Changing a password that several sessions share, or replacing an
+  entry that already has the new name, asks first.
 - **The vault's Add form can't overwrite an entry.** A name the vault already
   has is refused; it replaced that entry's login, enable password and notes.
 - **The broadcast bar counts every session it sends to.** SSH tabs you hadn't
