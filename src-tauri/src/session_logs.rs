@@ -84,7 +84,8 @@ pub(crate) fn default_logs_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
         .join("Thyrion Logs")
 }
 
-/// The automatic log for a session about to start, if it gets one:
+/// The automatic log for a session that just started, if it gets one. The
+/// file is created here, so call it only once the session is up:
 /// `<log folder>/<session folder>/<session>/<local time>.log`. A saved
 /// session's `PlinkyAutoLog` decides for it, the global setting for the
 /// rest; one that isn't saved (a GNS3 console, a quick connect, the local
@@ -96,7 +97,7 @@ pub(crate) fn auto_log_for(
     title: Option<&str>,
     is_local: bool,
 ) -> Option<(std::path::PathBuf, plinky_core::session::log::LogMode)> {
-    use plinky_core::session::autolog::{log_path, session_choice, wanted, Stamp};
+    use plinky_core::session::autolog::{claim_log_path, session_choice, wanted, Stamp};
     let settings = logging_settings(app);
     let saved = (!is_local).then(|| putty_compat::sessions::read_session(session_name).ok()).flatten();
     if !wanted(&settings, saved.as_ref().and_then(|s| session_choice(&s.extra))) {
@@ -110,7 +111,7 @@ pub(crate) fn auto_log_for(
         (None, Some(title)) => title,
         _ => session_name,
     };
-    Some((log_path(&dir, folder.as_deref(), name, Stamp::now_local()), settings.mode))
+    Some((claim_log_path(&dir, folder.as_deref(), name, Stamp::now_local()), settings.mode))
 }
 
 /// The automatic-log setting, as Settings shows it.

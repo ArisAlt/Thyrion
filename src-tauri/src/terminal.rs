@@ -120,6 +120,18 @@ pub(crate) fn is_session_ended(registry: State<'_, Arc<SessionRegistry>>, sessio
     registry.is_session_ended(&session_id)
 }
 
+/// For a page that made its tab after `session:live` went by.
+#[tauri::command]
+pub(crate) fn is_session_live(registry: State<'_, Arc<SessionRegistry>>, session_id: String) -> bool {
+    registry.is_live(&session_id)
+}
+
+/// For auto-reconnect.
+#[tauri::command]
+pub(crate) fn session_ended_by_error(registry: State<'_, Arc<SessionRegistry>>, session_id: String) -> bool {
+    registry.ended_by_error(&session_id)
+}
+
 /// The tab left the screen. The session keeps running into scrollback and is
 /// no longer held to the page's pace; attaching again replays it.
 #[tauri::command]
@@ -162,11 +174,8 @@ pub(crate) async fn start_terminal_session(
     };
     // A log the session already has (a file given, PuTTY's own setting)
     // comes first; otherwise the automatic one, if it gets one.
-    let auto_log = if putty_log.is_some() || log_file_name.as_deref().is_some_and(|n| !n.is_empty()) {
-        None
-    } else {
-        auto_log_for(&app, &session_name, title.as_deref(), is_local)
-    };
+    let may_auto_log = putty_log.is_none() && log_file_name.as_deref().is_none_or(|n| n.is_empty());
+    let name_for_log = session_name.clone();
     let logon = if is_local {
         None
     } else {
@@ -193,6 +202,7 @@ pub(crate) async fn start_terminal_session(
             eprintln!("thyrion: {}", shown(e));
         }
     }
+    let auto_log = may_auto_log.then(|| auto_log_for(&app, &name_for_log, title.as_deref(), is_local)).flatten();
     if let Some((path, mode)) = auto_log {
         // From the session's first byte. A log that can't be opened (a
         // folder that's gone, a full disk) doesn't stop the session.

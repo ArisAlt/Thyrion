@@ -23,6 +23,7 @@ use std::process::Stdio;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use putty_compat::sessions::PuttySession;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
@@ -52,8 +53,10 @@ static SESSIONS: LazyLock<std::sync::Mutex<HashMap<u64, (Slot, Instant)>>> =
 
 /// What a session is for. The password is part of it, hashed: a password
 /// typed after "the password was not accepted" must get a new login, and
-/// the table shouldn't hold passwords.
-fn key(session_name: &str, target: Option<&ExplicitTarget>, password: Option<&str>) -> u64 {
+/// the table shouldn't hold passwords. So is what is saved for the session
+/// (`saved_as`): after its host was changed, the pane went on listing the
+/// old server for up to five minutes, and deleted there.
+fn key(session_name: &str, target: Option<&ExplicitTarget>, password: Option<&str>, saved: &[PuttySession]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     session_name.hash(&mut h);
     if let Some(t) = target {
@@ -62,7 +65,17 @@ fn key(session_name: &str, target: Option<&ExplicitTarget>, password: Option<&st
         t.username.hash(&mut h);
     }
     password.hash(&mut h);
+    saved.hash(&mut h);
     h.finish()
+}
+
+/// What psftp would load: the saved session, and the saved session it goes
+/// through when its proxy is one (a jump host picked from the list).
+fn saved_as(session_name: &str) -> Vec<PuttySession> {
+    let mut saved: Vec<_> = putty_compat::sessions::read_session(session_name).ok().into_iter().collect();
+    let proxy = saved.first().and_then(|s| s.extra.get("ProxyHost")).filter(|p| !p.is_empty() && *p != session_name).cloned();
+    saved.extend(proxy.and_then(|p| putty_compat::sessions::read_session(&p).ok()));
+    saved
 }
 
 /// The slot for a target, made if new. Slots idle past the limit are
@@ -165,7 +178,7 @@ pub async fn run(
     read_only: bool,
     ok: impl Fn(&str) -> bool,
 ) -> Result<String> {
-    let slot = slot_for(key(session_name, target, password));
+    let slot = slot_for(key(session_name, target, password, &saved_as(session_name)));
     let mut held = slot.lock().await;
     let mut tries = 0;
     loop {
@@ -227,8 +240,20 @@ mod tests {
             username: Some("ops".into()),
             protocol: crate::transport::plink::TargetProtocol::Ssh,
         };
-        assert_eq!(key("s", Some(&t), Some("a")), key("s", Some(&t), Some("a")));
-        assert_ne!(key("s", Some(&t), Some("a")), key("s", Some(&t), Some("b")));
-        assert_ne!(key("s", Some(&t), None), key("s", None, None));
+        assert_eq!(key("s", Some(&t), Some("a"), &[]), key("s", Some(&t), Some("a"), &[]));
+        assert_ne!(key("s", Some(&t), Some("a"), &[]), key("s", Some(&t), Some("b"), &[]));
+        assert_ne!(key("s", Some(&t), None, &[]), key("s", None, None, &[]));
+    }
+
+    #[test]
+    fn a_session_saved_with_another_host_or_setting_gets_a_new_login() {
+        let saved = |host: &str, user: &str| PuttySession { name: "s".into(), host_name: host.into(), user_name: user.into(), ..Default::default() };
+        let k = |s: PuttySession| key("s", None, None, &[s]);
+        assert_eq!(k(saved("a", "ops")), k(saved("a", "ops")));
+        assert_ne!(k(saved("a", "ops")), k(saved("b", "ops")));
+        assert_ne!(k(saved("a", "ops")), k(saved("a", "root")));
+        let mut proxied = saved("a", "ops");
+        proxied.extra.insert("ProxyHost".into(), "gw".into());
+        assert_ne!(k(saved("a", "ops")), k(proxied));
     }
 }

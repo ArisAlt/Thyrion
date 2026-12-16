@@ -38,13 +38,15 @@ export const CredentialsTab: React.FC<{
   setAutoEnable: Setter<boolean>;
   autoLogin: boolean;
   setAutoLogin: Setter<boolean>;
+  /** Set when Save gives a renamed copy a vault entry of its own. */
+  ownKey: string | null;
 }> = ({
   protocol, name, username, setUsername, publicKeyFile, setPublicKeyFile, useVault,
   setUseVault, vaultState, setUnlockFor, vaultMode, setVaultMode, vaultEntries,
   selectedVaultKey, setSelectedVaultKey, vaultKeyId, setVaultKeyId, savedVaultKey,
   vaultPassword, setVaultPassword, vaultEnablePassword, setVaultEnablePassword, removeEnable,
   setRemoveEnable, vaultEntryUsers, enableJumpHost, autoEnable, setAutoEnable, autoLogin,
-  setAutoLogin,
+  setAutoLogin, ownKey,
 }) => {
   const isSerial = protocol === 'Serial';
 
@@ -191,7 +193,11 @@ export const CredentialsTab: React.FC<{
                     />
                   </div>
                 </div>
-
+                {ownKey && (
+                  <p role="status" className="text-slate-300">
+                    Saved for "{name.trim()}" as its own entry, <span className="font-mono">{ownKey}</span>. The old session keeps its password.
+                  </p>
+                )}
               </div>
             )}
 

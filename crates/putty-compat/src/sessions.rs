@@ -13,7 +13,7 @@ pub struct SessionRef {
     pub path: PathBuf,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct PuttySession {
     pub name: String,
     #[serde(alias = "hostname")]

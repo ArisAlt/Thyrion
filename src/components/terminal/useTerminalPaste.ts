@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { TerminalTab } from '../../types/session';
 import { pastePaced, listenPasteProgress, writeTerminalInput } from '../../services/tauriBridge';
@@ -7,6 +7,8 @@ import { isMultiLinePaste } from '../../services/appEvents';
 import { askPaste, needsPasteConfirm } from '../../services/pasteConfirm';
 import { readClipboard } from '../../services/clipboard';
 import { getMiddleClickPaste } from '../../services/middleClickPaste';
+import { setTabPaste, tabPasteProgress, useTabPaste } from '../../services/tabRuntime';
+import { terminalManager } from '../../services/terminalManager';
 import { AddEventLog } from './TerminalLogDialogs';
 
 /** The ways to paste, for listeners set up once per terminal. */
@@ -15,6 +17,7 @@ export interface PasteActions {
   pasteFromClipboard: (deliver: (t: string) => Promise<void>) => Promise<void>;
   deliverTypedPaste: (text: string) => Promise<void>;
   pacedPaste: (text: string) => boolean;
+  runSnippet: (text: string) => void;
 }
 
 // How a terminal pastes: through the paste window when Settings asks for
@@ -36,13 +39,14 @@ export function useTerminalPaste({ tab, isSerial, isLivePtyRef, terminalRef, add
   // at full speed. With the session's "paste line delay" set, a multi-line
   // paste is sent one line at a time by the backend (paste_paced).
   const pasteDelayRef = useRef(0);
-  const [pasteJob, setPasteJob] = useState<{ sent: number; total: number } | null>(null);
+  // Per tab, not per view: the paste goes on while another tab is shown.
+  const pasteJob = useTabPaste(tab.id);
 
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
     listenPasteProgress(p => {
-      if (p.sessionId === tab.id) setPasteJob({ sent: p.sent, total: p.total });
+      if (p.sessionId === tab.id) tabPasteProgress(tab.id, p.sent, p.total);
     }).then(u => { if (disposed) u?.(); else unlisten = u; });
     return () => { disposed = true; unlisten?.(); };
   }, [tab.id]);
@@ -65,7 +69,7 @@ export function useTerminalPaste({ tab, isSerial, isLivePtyRef, terminalRef, add
     if (pacedPaste(text)) {
       onCommandsSent?.();
       const total = text.replace(/[\r\n]+$/, '').split(/\r\n|\r|\n/).length;
-      setPasteJob({ sent: 0, total });
+      setTabPaste(tab.id, { sent: 0, total });
       try {
         const sent = await pastePaced(tab.id, text, delay);
         addEventLog(sent < total
@@ -75,7 +79,7 @@ export function useTerminalPaste({ tab, isSerial, isLivePtyRef, terminalRef, add
       } catch (e) {
         addEventLog(String(e), 'error');
       } finally {
-        setPasteJob(null);
+        setTabPaste(tab.id, null);
       }
       return;
     }
@@ -122,9 +126,36 @@ export function useTerminalPaste({ tab, isSerial, isLivePtyRef, terminalRef, add
     }
     await confirmThenPaste(text, deliver);
   };
+  /** A snippet, as if typed: Enter at each line's end, where it sent a bare
+   *  line feed. One of several lines goes like a paste of them (the paste
+   *  window, then line by line where pastes are): all at once, a console
+   *  dropped lines. Not through xterm's own paste: a shell with bracketed
+   *  paste puts that on its prompt and doesn't run it. */
+  const runSnippet = (text: string) => {
+    const typeIt = (t: string) => {
+      terminalRef.current?.input(t.replace(/\r\n|\n/g, '\r'), true);
+      // The click left the keyboard on the snippet chip (or the parameters
+      // dialog), so a snippet sent without a newline, or one that asks
+      // "[y/N]", needed a click back into the terminal before Enter worked.
+      terminalManager.focusTerminal(tab.id);
+    };
+    if (!isMultiLinePaste(text)) {
+      typeIt(text);
+      return;
+    }
+    void confirmThenPaste(text, async t => {
+      if (!pacedPaste(t)) {
+        typeIt(t);
+        return;
+      }
+      terminalManager.focusTerminal(tab.id);
+      await pasteText(t);
+    });
+  };
+
   // The listeners set up once per terminal reach the current versions here.
-  const pasteActionsRef = useRef<PasteActions>({ confirmThenPaste, pasteFromClipboard, deliverTypedPaste, pacedPaste });
-  pasteActionsRef.current = { confirmThenPaste, pasteFromClipboard, deliverTypedPaste, pacedPaste };
+  const pasteActionsRef = useRef<PasteActions>({ confirmThenPaste, pasteFromClipboard, deliverTypedPaste, pacedPaste, runSnippet });
+  pasteActionsRef.current = { confirmThenPaste, pasteFromClipboard, deliverTypedPaste, pacedPaste, runSnippet };
 
   return { pasteDelayRef, pasteJob, deliverTypedPaste, pasteFromClipboard, pasteActionsRef };
 }

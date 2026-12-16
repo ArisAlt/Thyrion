@@ -10,6 +10,7 @@ interface RegisteredTerminal {
 class TerminalManager {
   private terminals = new Map<string, RegisteredTerminal>();
   private activeTabId: string | null = null;
+  private snippetRunners = new Map<string, (text: string) => void>();
 
   registerTerminal(id: string, terminal: Terminal, syncChannel: SyncChannel = 'none') {
     this.terminals.set(id, {
@@ -21,6 +22,7 @@ class TerminalManager {
 
   unregisterTerminal(id: string) {
     this.terminals.delete(id);
+    this.snippetRunners.delete(id);
     if (this.activeTabId === id) {
       this.activeTabId = null;
     }
@@ -28,6 +30,18 @@ class TerminalManager {
 
   getTerminal(id: string): Terminal | undefined {
     return this.terminals.get(id)?.terminal;
+  }
+
+  /** How a tab's terminal sends a snippet (useTerminalPaste.ts). */
+  setSnippetRunner(id: string, run: (text: string) => void) {
+    this.snippetRunners.set(id, run);
+  }
+
+  /** False when the tab has no terminal on screen. */
+  runSnippet(id: string, text: string): boolean {
+    const run = this.snippetRunners.get(id);
+    run?.(text);
+    return !!run;
   }
 
   /** Gives a tab's terminal the keyboard. Focus is taken again on the next

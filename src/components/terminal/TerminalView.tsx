@@ -33,7 +33,7 @@ import {
   pickScriptFile,
   runScript,
   stopScript,
-  listenScriptStarted,
+  sessionEndedByError,
   setSessionLocked,
   listenScriptLog,
   listenScriptEnded,
@@ -46,7 +46,9 @@ import {
 import { KeywordHighlighter, highlightPacer } from '../../services/keywordHighlight';
 import { shouldTakeHoverFocus } from '../../services/hoverFocus';
 import { useBroadcastGlow, glowColor } from '../../services/broadcast';
-import { SESSION_SAVED_EVENT, SessionSavedDetail, SessionLook, sessionLookFrom, pasteLineDelayFrom } from '../../services/appEvents';
+import { SESSION_SAVED_EVENT, SessionSavedDetail, SessionLook, sessionLookFrom, pasteLineDelayFrom, RECONNECT_DELAYS_S } from '../../services/appEvents';
+import { connectionIsLive, connectionStarts, tabRuntime, useTabScript } from '../../services/tabRuntime';
+import { reconnectIfHidden, stopHiddenReconnect } from '../../services/hiddenTabs';
 import { sameSessionName } from '../../services/tabUpdate';
 import { useTerminalTheme, findTerminalTheme } from '../../themes/terminalThemes';
 import { useScrollback } from '../../services/scrollback';
@@ -62,7 +64,7 @@ import { TerminalSearchBar } from './TerminalSearchBar';
 import { TerminalHeader } from './TerminalHeader';
 import { registerLinks } from './terminalLinks';
 import { registerShellIntegration, jumpToPrompt } from './shellIntegration';
-import { readOutputStatus, reconnectsAfterEnd } from '../../services/outputStatus';
+import { isNetworkProtocol, readOutputStatus, reconnectsAfterEnd } from '../../services/outputStatus';
 import { useTerminalVault } from './useTerminalVault';
 import { useTerminalPaste, listenForPastes } from './useTerminalPaste';
 import { useAutoReconnect } from './useAutoReconnect';
@@ -147,9 +149,6 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   // terminal (which the terminal's effect would do if it watched them).
   const tabRef = useRef(tab);
   tabRef.current = tab;
-  // The protocol the tab's connection was made with: a saved session moved
-  // from serial to SSH (or back) needs a new connection, not new settings.
-  const runningProtocolRef = useRef(tab.protocol);
   // Shell hooks are Unix-shell scripts. Serial/Telnet/Raw tabs are usually
   // network gear (IOS, Junos, ...) whose CLI would try to run every line.
   const supportsShellHooks = !tab.protocol || tab.protocol === 'SSH';
@@ -343,8 +342,15 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   };
 
   // Run Script (scripts.rs): the script running on this tab, by file name.
-  const [runningScript, setRunningScript] = useState<string | null>(null);
+  // Kept per tab (tabRuntime.ts), from App's listener: one that started or
+  // ended while another tab was shown counts too.
+  const runningScript = useTabScript(tab.id);
   const autoReconnectRef = useRef(false);
+  /** The saved session has been read: autoReconnectRef is known. */
+  const savedReadRef = useRef<Promise<void>>(Promise.resolve());
+  /** Whether the tab has a session is known: until then a restored tab,
+   *  about to connect, flashed its Reconnect bar. */
+  const [attachKnown, setAttachKnown] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -354,7 +360,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       const ready = look.fontFamily ? loadTerminalFont(look.fontFamily, look.fontSize ?? 14) : Promise.resolve();
       void ready.then(() => { if (active) setSessionLook(look); });
     };
-    readPuttySession(tab.sessionName)
+    savedReadRef.current = readPuttySession(tab.sessionName)
       .then(s => {
         if (!active) return;
         pasteDelayRef.current = pasteLineDelayFrom(s?.extra);
@@ -368,7 +374,9 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         pasteDelayRef.current = d.pasteLineDelayMs;
         autoReconnectRef.current = d.autoReconnect;
         if (d.look) applyLook(d.look);
-        const running = runningProtocolRef.current;
+        // The protocol its connection was made with: a session moved from
+        // serial to SSH (or back) needs a new connection, not new settings.
+        const running = tabRuntime(tab.id).protocol ?? tab.protocol;
         if (d.protocol && d.protocol !== running) {
           // Serial to network or back: a different kind of connection,
           // which only a reconnect makes.
@@ -413,15 +421,11 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     let disposed = false;
     const unlisten: (() => void)[] = [];
     const keep = (u: (() => void) | null) => { if (disposed) u?.(); else if (u) unlisten.push(u); };
-    void listenScriptStarted(e => {
-      if (e.sessionId === tab.id) setRunningScript(e.name);
-    }).then(keep);
     void listenScriptLog(e => {
       if (e.sessionId === tab.id) terminalRef.current?.write(`\r\n\x1b[2m[script] ${e.line}\x1b[0m\r\n`);
     }).then(keep);
     void listenScriptEnded(e => {
       if (e.sessionId !== tab.id) return;
-      setRunningScript(null);
       const how = e.stopped ? 'stopped' : e.code === 0 ? 'finished' : `ended with code ${e.code ?? '?'}`;
       terminalRef.current?.write(`\r\n\x1b[2m[script ${how}]\x1b[0m\r\n`);
       addEventLog(`Script ${how}`, e.stopped || e.code === 0 ? 'info' : 'warn');
@@ -447,9 +451,9 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   // Reconnect (T-016): restarts the session in this same terminal, like
   // PuTTY's "Restart Session" (useAutoReconnect.ts).
   const {
-    restartSessionRef, reconnectAttemptRef, reconnectIn,
-    cancelAutoReconnect, reconnectNow, handleManualReconnect, scheduleAutoReconnectRef,
-  } = useAutoReconnect(addEventLog);
+    restartSessionRef, reconnectIn,
+    stopAutoReconnect, reconnectNow, handleManualReconnect, scheduleAutoReconnectRef,
+  } = useAutoReconnect(tab.id, addEventLog);
 
   // Network keyword highlighting (T-017), toggled per tab.
   const highlighterRef = useRef<KeywordHighlighter | null>(null);
@@ -559,6 +563,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
     // Register terminal with manager for broadcast sync input
     terminalManager.registerTerminal(tab.id, term, tab.syncChannel);
+    stopHiddenReconnect(tab.id); // this view counts down from here on
     terminalManager.setActiveTab(tab.id);
 
     // URLs open (terminalLinks.ts).
@@ -611,6 +616,23 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       detectedPromptRef.current = kind;
       setDetectedPasswordPrompt(kind);
     };
+    // The session ended: whether it was cut off is the backend's to say. The
+    // words "FATAL ERROR:" in the output can be the session's own.
+    let reconnectAsked = false;
+    const reconnectIfCutOff = () => {
+      if (reconnectAsked) return;
+      reconnectAsked = true;
+      void Promise.all([savedReadRef.current, sessionEndedByError(tab.id)]).then(([, cutOff]) => {
+        // Left, reconnected or cancelled meanwhile.
+        if (disposed || !endedRef.current || !reconnectAsked) return;
+        const runtime = tabRuntime(tab.id);
+        if (runtime.reconnectStopped || tabRef.current.connectCancelled) return;
+        if (reconnectsAfterEnd({
+          autoReconnect: autoReconnectRef.current, networkProtocol: isNetworkProtocol(tabRef.current.protocol),
+          cutOff, reachedLive: runtime.wasLive, attempts: runtime.attempts,
+        })) scheduleAutoReconnectRef.current();
+      });
+    };
     const handleIncomingChunk = (chunk: Uint8Array, live = true) => {
       if (disposed) return;
       goLive();
@@ -652,13 +674,8 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         // is one during the retries after it (outputStatus.ts). A clean
         // `exit` prints no FATAL, and a first login that failed doesn't
         // reconnect on its own.
-        const networkProtocol = !tabRef.current.protocol || tabRef.current.protocol === 'SSH' || tabRef.current.protocol === 'Telnet';
-        if (reconnectsAfterEnd({
-          autoReconnect: autoReconnectRef.current, networkProtocol, recent: recentOutputRef.current,
-          reachedLive: reachedLiveRef.current, attempts: reconnectAttemptRef.current,
-        })) {
-          scheduleAutoReconnectRef.current();
-        }
+        // Not from the replay of one that ended earlier: see the attach below.
+        if (live) reconnectIfCutOff();
         reachedLiveRef.current = false;
       } else if (status === 'stillEnded') {
         // A process that has ended: nothing it printed last changes it.
@@ -674,7 +691,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         onUpdateTab(tab.id, { status: 'live' }); // a no-op once it is (tabUpdate.ts)
         if (detectedPromptRef.current !== null) showPrompt(null);
         reachedLiveRef.current = true;
-        reconnectAttemptRef.current = 0; // back up: the next drop starts over
+        if (live) connectionIsLive(tab.id); // back up: the next drop starts over
       } else if (promptKind) {
         // A prompt the status stays the same for (a router's enable, one
         // split across chunks): the vault offers its password.
@@ -707,7 +724,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       setWaitingSince(null);
       if ((tabRef.current.protocol === 'Telnet' || tabRef.current.protocol === 'RAW') && !reachedLiveRef.current) {
         reachedLiveRef.current = true;
-        reconnectAttemptRef.current = 0;
+        connectionIsLive(tab.id);
         addEventLog('Connected', 'success');
         onUpdateTab(tab.id, { status: 'live' });
       }
@@ -727,7 +744,8 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       // Read now, not when the terminal was made: a reconnect after the
       // session was changed goes where it now points.
       const { hostname, port, username } = tabRef.current;
-      runningProtocolRef.current = tabRef.current.protocol;
+      connectionStarts(tab.id, tabRef.current.protocol);
+      onUpdateTab(tab.id, { status: 'connecting' });
       addEventLog(isLocalSession
         ? 'Starting local shell'
         : `Connecting to ${hostname || tab.sessionName}${port ? `:${port}` : ''}`, 'info');
@@ -746,14 +764,15 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         targetProtocolOf(tabRef.current.protocol),
         tab.title
       ).then(({ started, error }) => {
-        if (disposed) {
-          // Tab closed while the spawn was in flight: its close ran as a
-          // no-op before this session existed, so close the straggler now.
-          if (started && isSessionClosed(tab.id)) {
-            closeTerminalSession(tab.id);
-          }
+        // Tab closed, or Cancel pressed, while the spawn was in flight: the
+        // close ran as a no-op before this session existed, so close the
+        // straggler now. A cancelled one connected anyway, in a tab that
+        // said "Connection cancelled".
+        if (started && isSessionClosed(tab.id)) {
+          void closeTerminalSession(tab.id);
           return;
         }
+        if (disposed) return;
         if (started) {
           goLive();
         }
@@ -786,6 +805,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
             // so a Local Shell tab spun "connecting" forever (Windows 11 VM),
             // and a router on a serial line may print nothing at all.
             reachedLiveRef.current = true;
+            connectionIsLive(tab.id);
             setWaitingSince(null);
             onUpdateTab(tab.id, { status: 'live' });
           } else {
@@ -820,6 +840,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       recentOutputRef.current = '';
       reachedLiveRef.current = false; // a new login, shown as one
       endedRef.current = false; // a new process
+      reconnectAsked = false;
       typedRef.current = { line: '', submitted: null };
       resetConsoleLogin(tab.id); // a new connection logs in again
       setDetectedPasswordPrompt(null);
@@ -854,6 +875,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       .then(() => (disposed ? null : attachTerminalSession(tab.id, 0, onAttachedChunk)))
       .then((attachInfo) => {
         if (disposed) return;
+        setAttachKnown(true);
         if (attachInfo) {
           // A session started before this view (a console from GNS3, a
           // background tab) began at 120x32: goLive tells it the real size.
@@ -877,8 +899,17 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
           // login still pending, and a refused console showed the amber key.
           onUpdateTab(tab.id, { status: attachInfo.ended ? 'disconnected' : attachInfo.is_live ? 'live' : 'preauth' });
           reachedLiveRef.current = attachInfo.is_live;
+          const runtime = tabRuntime(tab.id);
+          runtime.protocol ??= tabRef.current.protocol;
+          if (attachInfo.is_live) connectionIsLive(tab.id);
           // Newer than everything above: a hang-up in it has the last word.
           flushHeld();
+          // It dropped while another tab was shown: the reconnect goes on
+          // from here (hiddenTabs.ts did it until now).
+          if (attachInfo.ended) {
+            endedRef.current = true;
+            if (runtime.attempts < RECONNECT_DELAYS_S.length) reconnectIfCutOff();
+          }
         } else if (deferredRef.current) {
           // Restored at startup: the line may be in use by another program.
           attaching = false;
@@ -897,6 +928,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       });
 
     // Pastes the webview makes itself, and the middle click (useTerminalPaste.ts).
+    terminalManager.setSnippetRunner(tab.id, text => pasteActionsRef.current.runSnippet(text));
     const stopPasteListeners = listenForPastes(containerRef.current, term, pasteActionsRef);
 
     // Copy, paste and select all (shortcuts.ts). Handled here, not left to
@@ -1035,8 +1067,11 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       // Nothing will draw this session's output now: let it run into
       // scrollback rather than wait for acknowledgements (ADR-006).
       acker.dispose();
-      if (!isSessionClosed(tab.id)) void detachTerminalSession(tab.id);
-      else forgetConsoleLogin(tab.id);
+      if (!isSessionClosed(tab.id)) {
+        void detachTerminalSession(tab.id);
+        // Left while counting down to a reconnect: it goes on.
+        void reconnectIfHidden(tab.id);
+      } else forgetConsoleLogin(tab.id);
       shellIntegration.dispose();
       disposed = true;
       highlightScans.dispose();
@@ -1529,12 +1564,12 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         {hostKeyMismatch && tab.status === 'disconnected' && reconnectIn === null && (
           <HostKeyChangedBar onViewHostKeys={() => showHostKeys(hostKeyMismatch.host)} />
         )}
-        {!hostKeyMismatch && (reconnectIn !== null || tab.status === 'disconnected') && (
+        {attachKnown && !hostKeyMismatch && (reconnectIn !== null || tab.status === 'disconnected') && (
           <ConnectionBar
             reconnectIn={reconnectIn}
             notOpenedYet={!!tab.deferConnect}
             onReconnectNow={reconnectNow}
-            onCancelReconnect={cancelAutoReconnect}
+            onCancelReconnect={stopAutoReconnect}
             onReconnect={handleManualReconnect}
           />
         )}

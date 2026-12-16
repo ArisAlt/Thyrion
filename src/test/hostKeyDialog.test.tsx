@@ -52,7 +52,20 @@ describe('host key dialog', () => {
   it('Escape abandons, as Return does in plink', () => {
     const onAnswer = vi.fn();
     render(<HostKeyDialog prompt={{ ...base, changed: true }} onAnswer={onAnswer} />);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(onAnswer).toHaveBeenCalledWith('reject');
+  });
+
+  it('an Escape typed in another pane is not its answer', () => {
+    const onAnswer = vi.fn();
+    render(<div>
+      <div><input aria-label="other pane" /></div>
+      <div><input aria-label="its terminal" /><HostKeyDialog prompt={base} onAnswer={onAnswer} /></div>
+    </div>);
+    fireEvent.keyDown(screen.getByLabelText('other pane'), { key: 'Escape' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onAnswer).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByLabelText('its terminal'), { key: 'Escape' });
     expect(onAnswer).toHaveBeenCalledWith('reject');
   });
 
@@ -87,7 +100,7 @@ describe('the weak-crypto question', () => {
   it('Escape and Abandon both abandon', () => {
     const onAnswer = vi.fn();
     render(<HostKeyDialog prompt={weak} onAnswer={onAnswer} />);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'Abandon connection' }));
     expect(onAnswer.mock.calls).toEqual([['reject'], ['reject']]);
   });

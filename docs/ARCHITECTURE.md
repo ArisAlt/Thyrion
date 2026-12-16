@@ -135,7 +135,9 @@ references are to that code and drift as it changes; the names don't.
 
 ### Errors and retries
 - **Auto-reconnect:** waits 2, 4, 8, 16, then 30 s, retrying through all
-  five (fixed in PR #25; it stopped after the first).
+  five (fixed in PR #25; it stopped after the first). A tab that isn't on
+  screen has no view, so hiddenTabs.ts does it there, and takes a saved
+  session's new settings; what both need is kept per tab (tabRuntime.ts).
 - **FlowGate:** a 250 ms backstop, so a lost acknowledgement can't stall a
   session for good.
 - **Pre-auth:** output before the login is over is capped at 64 KiB.
@@ -169,7 +171,7 @@ references are to that code and drift as it changes; the names don't.
 
 | Failure | What happens |
 |---|---|
-| A device or link drops | `session:ended`; auto-reconnect if the session has it on |
+| A device or link drops | `session:ended`; auto-reconnect if the session has it on, whether or not its tab is shown |
 | plink exits | the stream closes 200 ms after it; a notice goes in the scrollback |
 | A session stops reading its input | its own writer waits; other tabs carry on; past 4 MiB waiting, input is refused and scripts wait |
 | The page reloads, or a tab detaches | the session keeps running; output goes to scrollback, replayed on attach |

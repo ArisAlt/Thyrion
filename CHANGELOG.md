@@ -4,6 +4,56 @@ What changed in each Thyrion release, newest first. Each version's section
 is also the notes on its page under
 [Releases](https://github.com/ArisAlt/Thyrion/releases).
 
+## v0.2.22
+
+**Fixed**
+
+- **Saving a session under a new name no longer changes the old session's
+  password.** The copy kept the old session's vault entry, so a new password
+  typed for it was written over the old one. The copy now gets an entry of
+  its own, and changing a password that several sessions share asks first.
+- **The vault's Add form can't overwrite an entry.** A name the vault already
+  has is refused; it replaced that entry's login, enable password and notes.
+- **The broadcast bar counts every session it sends to.** SSH tabs you hadn't
+  opened yet weren't counted, so it could say 1 session, skip the second
+  Enter, and send to all of them. Locked tabs, which take no input, are no
+  longer counted.
+- **SFTP: a transfer that finishes after you switch servers no longer shows
+  the old server's folder in the new one's pane**, where the next Delete used
+  the wrong path.
+- **"Connect all" connects all of them.** Only the last session connected;
+  the others waited until you clicked their tabs. Tabs restored at startup
+  no longer show as connected before they are.
+- **Serial: Reconnect no longer fails with "port in use"** because
+  Thyrion's own previous connection was still closing.
+- **Quick Connect:**
+  - A saved session picked from the list opens as it is saved. A telnet or
+    serial session was dialled by SSH, without its key or jump host.
+  - `user@domain@host` uses the last `@`, as PuTTY does.
+- **Automatic console login works when you type the username yourself.** The
+  device's echo of it was taken for a command, so the password wasn't sent.
+- **Esc answers a host key question only in its own pane.** With the
+  terminals split, Esc in one pane abandoned the connection in another.
+- **Cancel stops a connection that is still starting.** It could connect
+  anyway, behind "Connection cancelled".
+- **Tabs you aren't looking at keep up:**
+  - One that drops reconnects by itself, if its session asks for that.
+    A log on screen that says `FATAL ERROR:` no longer makes a session you
+    leave with `exit` reconnect.
+  - It takes its session's new serial settings or protocol when you save.
+  - Coming back to a tab shows its running script, with Stop, and no longer
+    a "Pasting…" bar for a paste that has ended.
+- **Two sessions that start in the same second no longer share one automatic
+  log file.** A connection that fails to start no longer leaves an empty one.
+- **SFTP uses a session's new settings at once.** After a change to its key,
+  proxy or jump host it kept the old connection.
+- **Telnet: PuTTY's "Return key sends Telnet New Line" setting is followed**,
+  and so is "Local line editing" for what Enter sends.
+- **Snippets of several lines go like a paste:** through the paste window,
+  and line by line where the session's pastes are. Sent all at once, a
+  console dropped lines. Every snippet now ends its lines with Enter instead
+  of a bare line feed.
+
 ## v0.2.21
 
 **Fixed**

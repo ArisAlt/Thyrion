@@ -407,6 +407,9 @@ async fn a_refused_console_says_so_and_ends() {
     assert!(text.contains("FATAL ERROR: Network error: Connection refused"), "got {text:?}");
     assert!(registry.is_session_ended(id));
     assert_eq!(registry.is_connected(id), Some(false));
+    // Cut off, not left: what a reconnect of a tab not on screen asks.
+    assert!(registry.ended_by_error(id));
+    assert!(!registry.ended_by_error("no such session"));
 }
 
 /// A console that hangs up is announced as ended, for the tab: the notice

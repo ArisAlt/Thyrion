@@ -29,6 +29,7 @@ describe('TitleBar Component - Quick Connect History & Auto-Complete', () => {
     render(
       <TitleBar
         onQuickConnect={vi.fn()}
+        onOpenSession={vi.fn()}
         onNewSession={vi.fn()}
         activeView="sessions"
         setActiveView={vi.fn()}
@@ -50,6 +51,7 @@ describe('TitleBar Component - Quick Connect History & Auto-Complete', () => {
     render(
       <TitleBar
         onQuickConnect={onQuickConnect}
+        onOpenSession={vi.fn()}
         onNewSession={vi.fn()}
         activeView="sessions"
         setActiveView={vi.fn()}
@@ -69,11 +71,12 @@ describe('TitleBar Component - Quick Connect History & Auto-Complete', () => {
 
   it('shows autocomplete suggestions matching saved sessions and history', () => {
     localStorage.setItem('plinky_quick_connect_history', JSON.stringify(['root@10.0.0.1:22']));
-    const onQuickConnect = vi.fn();
+    const onOpenSession = vi.fn();
 
     render(
       <TitleBar
-        onQuickConnect={onQuickConnect}
+        onQuickConnect={vi.fn()}
+        onOpenSession={onOpenSession}
         onNewSession={vi.fn()}
         activeView="sessions"
         setActiveView={vi.fn()}
@@ -95,7 +98,7 @@ describe('TitleBar Component - Quick Connect History & Auto-Complete', () => {
 
     // Clicking suggestion connects immediately
     fireEvent.click(screen.getByText('Bastion Jump'));
-    expect(onQuickConnect).toHaveBeenCalledWith('192.168.1.50', 2222, undefined);
+    expect(onOpenSession).toHaveBeenCalledWith(mockSessions[1]);
   });
 
   it('removes item from history and clears all history', () => {
@@ -104,6 +107,7 @@ describe('TitleBar Component - Quick Connect History & Auto-Complete', () => {
     render(
       <TitleBar
         onQuickConnect={vi.fn()}
+        onOpenSession={vi.fn()}
         onNewSession={vi.fn()}
         activeView="sessions"
         setActiveView={vi.fn()}
@@ -133,6 +137,7 @@ describe('TitleBar Component - Quick Connect History & Auto-Complete', () => {
     render(
       <TitleBar
         onQuickConnect={onQuickConnect}
+        onOpenSession={vi.fn()}
         onNewSession={vi.fn()}
         activeView="sessions"
         setActiveView={vi.fn()}
@@ -151,5 +156,38 @@ describe('TitleBar Component - Quick Connect History & Auto-Complete', () => {
     fireEvent.change(input, { target: { value: '[fe80::1]' } });
     fireEvent.submit(input.closest('form')!);
     expect(onQuickConnect).toHaveBeenLastCalledWith('fe80::1', 22, undefined);
+  });
+
+  it('takes the last @ as the one before the host', () => {
+    const onQuickConnect = vi.fn();
+    render(
+      <TitleBar onQuickConnect={onQuickConnect} onOpenSession={vi.fn()} onNewSession={vi.fn()}
+        activeView="sessions" setActiveView={vi.fn()} sessions={[]} />
+    );
+    const input = screen.getByLabelText('Quick connect');
+    fireEvent.change(input, { target: { value: 'jo@corp.example@10.0.0.5:2222' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(onQuickConnect).toHaveBeenCalledWith('10.0.0.5', 2222, 'jo@corp.example');
+  });
+
+  it('opens a saved session from the suggestions as it is saved, not by SSH to its host', () => {
+    const onQuickConnect = vi.fn();
+    const onOpenSession = vi.fn();
+    const console7: PuttySession = { name: 'Lab console', protocol: 'Serial', hostname: '', port: 22, extra: { SerialLine: 'COM7' } };
+    render(
+      <TitleBar onQuickConnect={onQuickConnect} onOpenSession={onOpenSession} onNewSession={vi.fn()}
+        activeView="sessions" setActiveView={vi.fn()} sessions={[console7]} />
+    );
+    const input = screen.getByLabelText('Quick connect');
+    fireEvent.focus(input);
+    expect(screen.getByText('Serial - COM7')).toBeDefined();
+    fireEvent.click(screen.getByText('Lab console'));
+    expect(onOpenSession).toHaveBeenCalledWith(console7);
+    // And with the keyboard.
+    fireEvent.change(input, { target: { value: 'lab' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
+    expect(onQuickConnect).not.toHaveBeenCalled();
   });
 });

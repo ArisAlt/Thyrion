@@ -65,6 +65,8 @@ interface SessionExplorerProps {
   tabs: TerminalTab[];
   activeTabId: string | null;
   onConnectSession: (session: PuttySession, forceNew?: boolean) => void;
+  /** "Connect all" of a folder: every one in a new tab of its own. */
+  onConnectAll: (sessions: PuttySession[]) => void;
   onOpenSftp: (session: PuttySession) => void;
   /** Opens the session editor; with a folder, pre-filled with it. */
   onCreateSession: (folder?: string) => void;
@@ -116,6 +118,7 @@ export const SessionExplorer: React.FC<SessionExplorerProps> = ({
   tabs,
   activeTabId,
   onConnectSession,
+  onConnectAll,
   onOpenSftp,
   onCreateSession,
   onEditSession,
@@ -1122,7 +1125,7 @@ export const SessionExplorer: React.FC<SessionExplorerProps> = ({
               </button>
               <button
                 onClick={() => {
-                  for (const s of confirmConnect.sessions) onConnectSession(s, true);
+                  onConnectAll(confirmConnect.sessions);
                   setConfirmConnect(null);
                 }}
                 className="px-3 py-1 rounded bg-sky-700 hover:brightness-110 text-on-accent font-medium"

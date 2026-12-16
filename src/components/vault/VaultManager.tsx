@@ -281,6 +281,19 @@ export const VaultManager: React.FC<VaultManagerProps> = ({ onClose }) => {
         setError('Enter a key name, and a password, an enable password or both');
         return;
       }
+      // Written over, the entry there lost its passwords and notes without
+      // a word. The vault is asked: the list may be older than it.
+      let taken: boolean;
+      try {
+        taken = (await vaultListEntriesMeta()).some(e => e.id === newId.trim());
+      } catch (err: any) {
+        setError(err.toString());
+        return;
+      }
+      if (taken) {
+        setError(`There is already a credential named '${newId.trim()}'. Edit that one, or choose another key name.`);
+        return;
+      }
       entry = {
         id: newId.trim(),
         username: newUsername.trim() || undefined,

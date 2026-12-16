@@ -984,6 +984,84 @@ describe('saving a password when there is no vault yet', () => {
     mockVaultGetEntry.mockResolvedValue(null);
   });
 
+  // Saving under another name makes a new session; the old one stays. The
+  // password typed for the new one went into the old one's entry, and the
+  // old device was then sent it.
+  it('a renamed copy with a new password gets an entry of its own', async () => {
+    mockVaultIsUnlocked.mockResolvedValue(true);
+    mockVaultSetEntry.mockClear();
+    mockVaultGetEntry.mockResolvedValue({ id: 'router-cisco-core', username: 'netops', secret: 'old', enable_secret: 'en4ble', notes: 'rack 4', created_at: 5, updated_at: 5 });
+    const onSave = vi.fn();
+    render(<NewSessionModal isOpen={true} onClose={vi.fn()} onSave={onSave} editingSession={savedWithVault} savedSessions={[savedWithVault]} />);
+    fireEvent.change(screen.getByLabelText(/^Session Name/i), { target: { value: 'Core 2' } });
+    fireEvent.click(screen.getByRole('tab', { name: /Credentials & Vault/i }));
+    await waitFor(() => expect((screen.getByLabelText(/^Enable password$/) as HTMLInputElement).placeholder).toMatch(/Saved/));
+    fireEvent.change(screen.getByLabelText(/Login Password/), { target: { value: 'n3w' } });
+    expect(screen.getByText(/as its own entry/)).toHaveTextContent('session:Core 2');
+    fireEvent.click(screen.getByRole('button', { name: /^save changes$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(mockVaultSetEntry).toHaveBeenCalledTimes(1);
+    expect(mockVaultSetEntry.mock.calls[0][0]).toMatchObject({ id: 'session:Core 2', secret: 'n3w', enable_secret: 'en4ble' });
+    expect(onSave.mock.calls[0][0].extra.PlinkyVaultKey).toBe('session:Core 2');
+    mockVaultGetEntry.mockResolvedValue(null);
+  });
+
+  it('asks before a renamed copy replaces an entry that has its name already', async () => {
+    mockVaultIsUnlocked.mockResolvedValue(true);
+    mockVaultSetEntry.mockClear();
+    mockVaultListEntriesMeta.mockResolvedValue([{ id: 'router-cisco-core', has_enable_secret: true }, { id: 'session:Core 2' }]);
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const onSave = vi.fn();
+    render(<NewSessionModal isOpen={true} onClose={vi.fn()} onSave={onSave} editingSession={savedWithVault} savedSessions={[savedWithVault]} />);
+    fireEvent.change(screen.getByLabelText(/^Session Name/i), { target: { value: 'Core 2' } });
+    fireEvent.click(screen.getByRole('tab', { name: /Credentials & Vault/i }));
+    fireEvent.change(screen.getByLabelText(/Login Password/), { target: { value: 'n3w' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save changes$/i }));
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+    expect(ask.mock.calls[0][0]).toContain('session:Core 2');
+    expect(mockVaultSetEntry).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+    ask.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: /^save changes$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(mockVaultSetEntry.mock.calls[0][0]).toMatchObject({ id: 'session:Core 2', secret: 'n3w' });
+    ask.mockRestore();
+    mockVaultListEntriesMeta.mockResolvedValue([{ id: 'router-cisco-core', has_enable_secret: true }]);
+  });
+
+  it('a renamed copy with no password change keeps sharing the entry', async () => {
+    mockVaultIsUnlocked.mockResolvedValue(true);
+    mockVaultSetEntry.mockClear();
+    const onSave = vi.fn();
+    render(<NewSessionModal isOpen={true} onClose={vi.fn()} onSave={onSave} editingSession={savedWithVault} savedSessions={[savedWithVault]} />);
+    fireEvent.change(screen.getByLabelText(/^Session Name/i), { target: { value: 'Core 2' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save changes$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(mockVaultSetEntry).not.toHaveBeenCalled();
+    expect(onSave.mock.calls[0][0].extra.PlinkyVaultKey).toBe('router-cisco-core');
+  });
+
+  it('asks before changing a password another session uses too', async () => {
+    mockVaultIsUnlocked.mockResolvedValue(true);
+    mockVaultSetEntry.mockClear();
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const onSave = vi.fn();
+    const copy = { ...savedWithVault, name: 'Core (copy)' };
+    render(<NewSessionModal isOpen={true} onClose={vi.fn()} onSave={onSave} editingSession={copy} savedSessions={[savedWithVault, copy]} />);
+    fireEvent.click(screen.getByRole('tab', { name: /Credentials & Vault/i }));
+    fireEvent.change(screen.getByLabelText(/Login Password/), { target: { value: 'n3w' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save changes$/i }));
+    await waitFor(() => expect(ask).toHaveBeenCalled());
+    expect(ask.mock.calls[0][0]).toContain(`"${savedWithVault.name}"`);
+    expect(mockVaultSetEntry).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+    ask.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: /^save changes$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(mockVaultSetEntry.mock.calls[0][0].id).toBe('router-cisco-core');
+    ask.mockRestore();
+  });
+
   it('Remove drops a saved enable password and keeps the login password', async () => {
     mockVaultIsUnlocked.mockResolvedValue(true);
     mockVaultSetEntry.mockClear();

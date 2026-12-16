@@ -24,13 +24,17 @@ export const HostKeyDialog: React.FC<{
   // time must not re-run the effect and yank focus back to Abandon.
   const answerRef = useRef(onAnswer);
   answerRef.current = onAnswer;
+  // Esc in this pane only: with the terminals split, an Esc typed in
+  // another one (vim, a menu) abandoned this connection.
+  const overlayRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     abandonRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        answerRef.current('reject');
-      }
+      const pane = overlayRef.current?.parentElement;
+      if (e.key !== 'Escape' || !(e.target instanceof Node) || !pane?.contains(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      answerRef.current('reject');
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -39,7 +43,7 @@ export const HostKeyDialog: React.FC<{
   if (prompt.question) {
     // A question plink asked that Thyrion has no dialog of its own for.
     return (
-      <div className="absolute inset-0 z-50 flex items-center justify-center bg-plinky-950/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+      <div ref={overlayRef} tabIndex={-1} className="absolute inset-0 z-50 flex items-center justify-center bg-plinky-950/80 backdrop-blur-sm p-4 outline-none animate-in fade-in duration-200">
         <div role="alertdialog" aria-modal="true" aria-labelledby="question-title"
           className="bg-plinky-900 border border-amber-500/60 rounded-xl shadow-2xl max-w-lg w-full p-6 text-slate-100">
           <h3 id="question-title" className="text-base font-semibold text-white mb-2">PuTTY is asking</h3>
@@ -64,7 +68,7 @@ export const HostKeyDialog: React.FC<{
     // the terminal as plain text; the answer had to be typed.
     const [what, alg] = prompt.weak.split(': ');
     return (
-      <div className="absolute inset-0 z-50 flex items-center justify-center bg-plinky-950/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+      <div ref={overlayRef} tabIndex={-1} className="absolute inset-0 z-50 flex items-center justify-center bg-plinky-950/80 backdrop-blur-sm p-4 outline-none animate-in fade-in duration-200">
         <div
           role="alertdialog"
           aria-modal="true"
@@ -106,7 +110,7 @@ export const HostKeyDialog: React.FC<{
   }
 
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-plinky-950/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+    <div ref={overlayRef} tabIndex={-1} className="absolute inset-0 z-50 flex items-center justify-center bg-plinky-950/80 backdrop-blur-sm p-4 outline-none animate-in fade-in duration-200">
       <div
         role="alertdialog"
         aria-modal="true"

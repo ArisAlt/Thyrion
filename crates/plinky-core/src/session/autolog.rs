@@ -135,6 +135,24 @@ pub fn log_path(dir: &Path, folder: Option<&str>, session: &str, at: Stamp) -> P
     candidate
 }
 
+/// [`log_path`], with the file created, so that no other session gets it.
+/// Two tabs of one session started together (a restored layout, Connect
+/// all) both found the name free and wrote into one file, mixed up. Where
+/// it can't be created the path comes back as it is: opening it says why.
+pub fn claim_log_path(dir: &Path, folder: Option<&str>, session: &str, at: Stamp) -> PathBuf {
+    loop {
+        let path = log_path(dir, folder, session, at);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            // Taken since log_path looked: the next name.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.exists() => {}
+            _ => return path,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +197,31 @@ mod tests {
         std::fs::write(&first, b"x").unwrap();
         let second = log_path(dir.path(), Some("Lab"), "R1", AT);
         assert_eq!(second.file_name().unwrap(), "2026-10-14_16-05-33_2.log");
+    }
+
+    #[test]
+    fn sessions_started_together_each_get_their_own_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let all: Vec<_> = (0..8)
+            .map(|_| {
+                let (dir, start) = (dir.path().to_path_buf(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    claim_log_path(&dir, Some("Lab"), "R1", AT)
+                })
+            })
+            .collect();
+        let paths: std::collections::BTreeSet<_> = all.into_iter().map(|t| t.join().unwrap()).collect();
+        assert_eq!(paths.len(), 8, "{paths:?}");
+    }
+
+    #[test]
+    fn a_log_folder_that_cannot_be_made_still_gives_a_path_to_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("not-a-folder");
+        std::fs::write(&file, b"").unwrap();
+        assert!(claim_log_path(&file, None, "R1", AT).starts_with(&file));
     }
 
     #[test]
