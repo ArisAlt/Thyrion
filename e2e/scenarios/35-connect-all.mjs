@@ -35,7 +35,7 @@ export const tests = [
     await clickButton(app, 'Trust and store key');
     await app.waitForTab('Lab A', 'live', { timeoutMs: 8000 });
     await app.run((e) => e.focusTerminal());
-    await app.type('exit');
+    await app.type('echo "FATAL ERROR: in a log"; exit');
     await app.key('Enter');
     await app.waitForTab('Lab A', 'disconnected', { timeoutMs: 5000 });
   }],
@@ -65,7 +65,8 @@ export const tests = [
     await app.waitForTab('Lab B', 'disconnected', { timeoutMs: 5000 });
     await waitUntil(() => logins(sshd) - before === 3, { timeoutMs: 15000, what: 'three new logins' });
     for (const name of ['Lab A (2)', 'Lab B', 'Lab C']) await app.waitForTab(name, 'live', { timeoutMs: 10000 });
-    // The one left with `exit` stays as it was.
+    // The one left with `exit` stays as it was, though its auto-reconnect is
+    // on and its output said what plink says of a lost connection.
     assert.equal(await app.run((e) => e.tabs().find((t) => t.title === 'Lab A').status), 'disconnected');
   }],
 ];

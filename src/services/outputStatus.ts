@@ -46,21 +46,20 @@ export const isNetworkProtocol = (protocol?: string) => !protocol || protocol ==
 
 /**
  * Whether an ended session reconnects by itself: the session asks for it,
- * a network one, and plink said the connection failed (a clean `exit`
- * prints no FATAL), after a login that worked or during the retries that
+ * a network one, and it was cut off rather than left with `exit` (the
+ * backend tells: sessionEndedByError), after a login that worked or during the retries that
  * followed one. Only the first retry happened: it fails before any login,
  * and the next one waited for a login that had worked.
  */
 export function reconnectsAfterEnd(s: {
   autoReconnect: boolean;
   networkProtocol: boolean;
-  /** The output just before the end. */
-  recent: string;
+  cutOff: boolean;
   reachedLive: boolean;
   /** Retries already made since the last login that worked. */
   attempts: number;
 }): boolean {
-  return s.autoReconnect && s.networkProtocol && s.recent.includes('FATAL ERROR:') && (s.reachedLive || s.attempts > 0);
+  return s.autoReconnect && s.networkProtocol && s.cutOff && (s.reachedLive || s.attempts > 0);
 }
 
 /**

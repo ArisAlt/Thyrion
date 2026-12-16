@@ -865,6 +865,10 @@ impl Transport for PlinkTransport {
     fn is_alive(&mut self) -> bool {
         self.child.alive.load(std::sync::atomic::Ordering::Relaxed)
     }
+
+    fn exited_cleanly(&self) -> bool {
+        self.child.clean_exit.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 #[cfg(test)]

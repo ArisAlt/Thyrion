@@ -120,7 +120,13 @@ pub(crate) fn is_session_ended(registry: State<'_, Arc<SessionRegistry>>, sessio
     registry.is_session_ended(&session_id)
 }
 
-/// For auto-reconnect of a tab that isn't on screen.
+/// For a page that made its tab after `session:live` went by.
+#[tauri::command]
+pub(crate) fn is_session_live(registry: State<'_, Arc<SessionRegistry>>, session_id: String) -> bool {
+    registry.is_live(&session_id)
+}
+
+/// For auto-reconnect.
 #[tauri::command]
 pub(crate) fn session_ended_by_error(registry: State<'_, Arc<SessionRegistry>>, session_id: String) -> bool {
     registry.ended_by_error(&session_id)

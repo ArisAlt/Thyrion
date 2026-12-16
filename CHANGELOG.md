@@ -38,6 +38,8 @@ is also the notes on its page under
   anyway, behind "Connection cancelled".
 - **Tabs you aren't looking at keep up:**
   - One that drops reconnects by itself, if its session asks for that.
+    A log on screen that says `FATAL ERROR:` no longer makes a session you
+    leave with `exit` reconnect.
   - It takes its session's new serial settings or protocol when you save.
   - Coming back to a tab shows its running script, with Stop, and no longer
     a "Pasting…" bar for a paste that has ended.

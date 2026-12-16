@@ -1006,6 +1006,29 @@ describe('saving a password when there is no vault yet', () => {
     mockVaultGetEntry.mockResolvedValue(null);
   });
 
+  it('asks before a renamed copy replaces an entry that has its name already', async () => {
+    mockVaultIsUnlocked.mockResolvedValue(true);
+    mockVaultSetEntry.mockClear();
+    mockVaultListEntriesMeta.mockResolvedValue([{ id: 'router-cisco-core', has_enable_secret: true }, { id: 'session:Core 2' }]);
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const onSave = vi.fn();
+    render(<NewSessionModal isOpen={true} onClose={vi.fn()} onSave={onSave} editingSession={savedWithVault} savedSessions={[savedWithVault]} />);
+    fireEvent.change(screen.getByLabelText(/^Session Name/i), { target: { value: 'Core 2' } });
+    fireEvent.click(screen.getByRole('tab', { name: /Credentials & Vault/i }));
+    fireEvent.change(screen.getByLabelText(/Login Password/), { target: { value: 'n3w' } });
+    fireEvent.click(screen.getByRole('button', { name: /^save changes$/i }));
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+    expect(ask.mock.calls[0][0]).toContain('session:Core 2');
+    expect(mockVaultSetEntry).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+    ask.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: /^save changes$/i }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(mockVaultSetEntry.mock.calls[0][0]).toMatchObject({ id: 'session:Core 2', secret: 'n3w' });
+    ask.mockRestore();
+    mockVaultListEntriesMeta.mockResolvedValue([{ id: 'router-cisco-core', has_enable_secret: true }]);
+  });
+
   it('a renamed copy with no password change keeps sharing the entry', async () => {
     mockVaultIsUnlocked.mockResolvedValue(true);
     mockVaultSetEntry.mockClear();

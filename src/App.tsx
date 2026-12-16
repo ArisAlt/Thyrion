@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { PuttySession, TerminalTab, SyncChannel, SplitLayoutMode } from './types/session';
-import { listPuttySessions, writePuttySession, savePuttySession, writeTerminalInput, closeTerminalSession, SHOW_HOST_KEYS_EVENT, takeOpenRequests, listenOpenRequests, OpenRequest, listenSessionConnected, listenSessionLive, listenScriptStarted, listenScriptEnded, isSessionConnected, listenSessionEnded, isSessionEnded, setSessionLocked } from './services/tauriBridge';
+import { listPuttySessions, writePuttySession, savePuttySession, writeTerminalInput, closeTerminalSession, SHOW_HOST_KEYS_EVENT, takeOpenRequests, listenOpenRequests, OpenRequest, listenSessionConnected, listenSessionLive, isSessionLive, listenScriptStarted, listenScriptEnded, isSessionConnected, listenSessionEnded, isSessionEnded, setSessionLocked } from './services/tauriBridge';
 import { tabColorHex, TAB_COLORS } from './services/tabColors';
 import { newId } from './services/ids';
 import { tabForOpenRequest, throttle } from './services/cliOpen';
@@ -332,6 +332,8 @@ export const App: React.FC = () => {
     newTabs.filter((_, i) => requests[i].sessionId).forEach(t => {
       void isSessionConnected(t.id).then(connected => { if (connected) markConnected(t.id); });
       void isSessionEnded(t.id).then(ended => { if (ended) markEnded(t.id); });
+      // Its SSH login, too. (The others have none: markConnected.)
+      if (t.protocol === 'SSH') void isSessionLive(t.id).then(live => { if (live) markLive(t.id); });
     });
     setActiveTabId(newTabs[newTabs.length - 1].id);
     setActiveView('sessions');

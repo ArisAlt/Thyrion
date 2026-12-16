@@ -257,6 +257,7 @@ pub fn run() {
             is_session_connected,
             is_session_ended,
             session_ended_by_error,
+            is_session_live,
             set_session_locked,
             pick_script_file,
             run_script,

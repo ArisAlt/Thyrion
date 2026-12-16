@@ -359,6 +359,17 @@ export async function listenSessionLive(
   return listen<string>('session:live', (event) => callback(event.payload));
 }
 
+/** For a tab made after `session:live` went by. */
+export async function isSessionLive(sessionId: string): Promise<boolean> {
+  if (!isTauriEnvironment()) return false;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<boolean>('is_session_live', { sessionId });
+  } catch {
+    return false;
+  }
+}
+
 /** Whether an ended session was cut off, not left with `exit`. */
 export async function sessionEndedByError(sessionId: string): Promise<boolean> {
   if (!isTauriEnvironment()) return false;

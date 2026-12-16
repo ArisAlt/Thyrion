@@ -92,7 +92,7 @@ export async function reconnectIfHidden(id: string): Promise<void> {
   const cutOff = await sessionEndedByError(id);
   const s = tabRuntime(id);
   if (!ours() || s.attempts >= RECONNECT_DELAYS_S.length || !reconnectsAfterEnd({
-    autoReconnect: true, networkProtocol: true, recent: cutOff ? 'FATAL ERROR:' : '', reachedLive: s.wasLive, attempts: s.attempts,
+    autoReconnect: true, networkProtocol: true, cutOff, reachedLive: s.wasLive, attempts: s.attempts,
   })) return;
   const wait = RECONNECT_DELAYS_S[s.attempts];
   s.attempts += 1;

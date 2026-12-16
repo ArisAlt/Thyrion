@@ -6,6 +6,7 @@ import { render, act } from '@testing-library/react';
 const bridge = vi.hoisted(() => ({
   listeners: [] as ((id: string) => void)[],
   alreadyConnected: new Set<string>(),
+  alreadyLive: new Set<string>(),
   live: null as null | ((id: string) => void),
   second: 'telnet',
 }));
@@ -19,6 +20,7 @@ vi.mock('../services/tauriBridge', async (orig) => ({
   listenOpenRequests: async () => () => {},
   // The app and each tab's view listen; the event reaches them all.
   listenSessionConnected: async (cb: (id: string) => void) => { bridge.listeners.push(cb); return () => {}; },
+  isSessionLive: async (id: string) => bridge.alreadyLive.has(id),
   isSessionConnected: async (id: string) => bridge.alreadyConnected.has(id),
 }));
 
@@ -55,6 +57,16 @@ describe('consoles opened together', () => {
     expect(statusOf('R1')).toBe('connecting');
     await act(async () => { bridge.listeners.forEach((cb) => cb('console-r1')); });
     expect(statusOf('R1')).toBe('live');
+  });
+
+  it('an SSH session that logged in before its tab existed is ready too', async () => {
+    bridge.second = 'ssh';
+    bridge.alreadyLive.add('console-r1');
+    await act(async () => { render(<App />); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(statusOf('R1')).toBe('live');
+    bridge.second = 'telnet';
+    bridge.alreadyLive.clear();
   });
 
   it('one that connected before its tab existed is ready too', async () => {

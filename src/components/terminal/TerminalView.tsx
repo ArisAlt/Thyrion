@@ -616,6 +616,23 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       detectedPromptRef.current = kind;
       setDetectedPasswordPrompt(kind);
     };
+    // The session ended: whether it was cut off is the backend's to say. The
+    // words "FATAL ERROR:" in the output can be the session's own.
+    let reconnectAsked = false;
+    const reconnectIfCutOff = () => {
+      if (reconnectAsked) return;
+      reconnectAsked = true;
+      void Promise.all([savedReadRef.current, sessionEndedByError(tab.id)]).then(([, cutOff]) => {
+        // Left, reconnected or cancelled meanwhile.
+        if (disposed || !endedRef.current || !reconnectAsked) return;
+        const runtime = tabRuntime(tab.id);
+        if (runtime.reconnectStopped || tabRef.current.connectCancelled) return;
+        if (reconnectsAfterEnd({
+          autoReconnect: autoReconnectRef.current, networkProtocol: isNetworkProtocol(tabRef.current.protocol),
+          cutOff, reachedLive: runtime.wasLive, attempts: runtime.attempts,
+        })) scheduleAutoReconnectRef.current();
+      });
+    };
     const handleIncomingChunk = (chunk: Uint8Array, live = true) => {
       if (disposed) return;
       goLive();
@@ -657,14 +674,8 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         // is one during the retries after it (outputStatus.ts). A clean
         // `exit` prints no FATAL, and a first login that failed doesn't
         // reconnect on its own.
-        const networkProtocol = isNetworkProtocol(tabRef.current.protocol);
         // Not from the replay of one that ended earlier: see the attach below.
-        if (live && reconnectsAfterEnd({
-          autoReconnect: autoReconnectRef.current, networkProtocol, recent: recentOutputRef.current,
-          reachedLive: reachedLiveRef.current, attempts: tabRuntime(tab.id).attempts,
-        })) {
-          scheduleAutoReconnectRef.current();
-        }
+        if (live) reconnectIfCutOff();
         reachedLiveRef.current = false;
       } else if (status === 'stillEnded') {
         // A process that has ended: nothing it printed last changes it.
@@ -829,6 +840,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       recentOutputRef.current = '';
       reachedLiveRef.current = false; // a new login, shown as one
       endedRef.current = false; // a new process
+      reconnectAsked = false;
       typedRef.current = { line: '', submitted: null };
       resetConsoleLogin(tab.id); // a new connection logs in again
       setDetectedPasswordPrompt(null);
@@ -895,14 +907,8 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
           // It dropped while another tab was shown: the reconnect goes on
           // from here (hiddenTabs.ts did it until now).
           if (attachInfo.ended) {
-            void Promise.all([savedReadRef.current, sessionEndedByError(tab.id)]).then(([, cutOff]) => {
-              if (disposed || runtime.reconnectStopped || tabRef.current.connectCancelled || tabRef.current.status !== 'disconnected') return;
-              const protocol = tabRef.current.protocol;
-              if (runtime.attempts < RECONNECT_DELAYS_S.length && reconnectsAfterEnd({
-                autoReconnect: autoReconnectRef.current, networkProtocol: isNetworkProtocol(protocol),
-                recent: cutOff ? 'FATAL ERROR:' : '', reachedLive: runtime.wasLive, attempts: runtime.attempts,
-              })) scheduleAutoReconnectRef.current();
-            });
+            endedRef.current = true;
+            if (runtime.attempts < RECONNECT_DELAYS_S.length) reconnectIfCutOff();
           }
         } else if (deferredRef.current) {
           // Restored at startup: the line may be in use by another program.

@@ -59,7 +59,7 @@ describe('readOutputStatus', () => {
 });
 
 describe('reconnecting by itself', () => {
-  const dropped = { autoReconnect: true, networkProtocol: true, recent: 'FATAL ERROR: Network error: Software caused connection abort\r\n[Thyrion: Session closed]', reachedLive: true, attempts: 0 };
+  const dropped = { autoReconnect: true, networkProtocol: true, cutOff: true, reachedLive: true, attempts: 0 };
 
   it('after a drop from a live session', () => {
     expect(reconnectsAfterEnd(dropped)).toBe(true);
@@ -68,12 +68,12 @@ describe('reconnecting by itself', () => {
   it('keeps trying through the retries, which fail before any login', () => {
     // Only the first retry happened: the next one waited for a login that
     // had worked.
-    expect(reconnectsAfterEnd({ ...dropped, reachedLive: false, attempts: 1, recent: 'FATAL ERROR: Network error: Connection refused' })).toBe(true);
-    expect(reconnectsAfterEnd({ ...dropped, reachedLive: false, attempts: 4, recent: 'FATAL ERROR: Network error: Connection refused' })).toBe(true);
+    expect(reconnectsAfterEnd({ ...dropped, reachedLive: false, attempts: 1 })).toBe(true);
+    expect(reconnectsAfterEnd({ ...dropped, reachedLive: false, attempts: 4 })).toBe(true);
   });
 
   it('not after a clean exit, a first login that failed, or with it off', () => {
-    expect(reconnectsAfterEnd({ ...dropped, recent: 'logout\r\n[Thyrion: Session closed]' })).toBe(false);
+    expect(reconnectsAfterEnd({ ...dropped, cutOff: false })).toBe(false);
     expect(reconnectsAfterEnd({ ...dropped, reachedLive: false, attempts: 0 })).toBe(false);
     expect(reconnectsAfterEnd({ ...dropped, autoReconnect: false })).toBe(false);
     expect(reconnectsAfterEnd({ ...dropped, networkProtocol: false })).toBe(false);

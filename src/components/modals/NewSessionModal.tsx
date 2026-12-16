@@ -593,6 +593,18 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
             // An entry other sessions log in with too (a duplicated session
             // keeps the original's): theirs changed without a word.
             const others = vaultEntryUsers(finalKeyId, entriesNow);
+            // The copy's own name may be taken by an entry no session uses,
+            // added by hand or left by a deleted session: not ours to replace
+            // unasked.
+            if (own && others.length === 0 && entriesNow.some(v => v.id === finalKeyId) && !(await askConfirm({
+              title: `Replace the vault entry "${finalKeyId}"?`,
+              body: `The vault already has an entry with this name. Its passwords and notes would be replaced by those of "${sessionName}". To keep it, cancel and type another Vault Key ID.`,
+              confirmLabel: 'Replace',
+              danger: true,
+            }))) {
+              setTab('credentials');
+              return;
+            }
             if (others.length > 0 && !(await askConfirm({
               title: `Change the password of ${others.map(n => `"${n}"`).join(', ')} too?`,
               body: `The vault entry "${finalKeyId}" is shared. To give "${sessionName}" a password of its own, cancel and type another Vault Key ID, such as session:${sessionName}.`,

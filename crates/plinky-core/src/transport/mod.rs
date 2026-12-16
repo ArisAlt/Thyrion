@@ -79,6 +79,8 @@ impl PtyWriter {
 pub(crate) struct PtyChild {
     pub killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
     pub alive: Arc<AtomicBool>,
+    /// It has exited, with success. Set before `alive` goes false.
+    pub clean_exit: Arc<AtomicBool>,
     output: Arc<Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>>,
     flow: Arc<FlowGate>,
 }
@@ -158,8 +160,11 @@ pub(crate) fn pump_pty_child(
     });
 
     let waiter_alive = alive.clone();
+    let clean_exit = Arc::new(AtomicBool::new(false));
+    let waiter_clean = clean_exit.clone();
     std::thread::spawn(move || {
-        let _ = child.wait();
+        let clean = child.wait().is_ok_and(|status| status.success());
+        waiter_clean.store(clean, Ordering::Relaxed);
         waiter_alive.store(false, Ordering::Relaxed);
         let deadline = now_ms() + 2000;
         while now_ms() < deadline && now_ms().saturating_sub(last_output.load(Ordering::Relaxed)) < 200 {
@@ -170,7 +175,7 @@ pub(crate) fn pump_pty_child(
         flow.close();
     });
 
-    PtyChild { killer, alive, output: sender_for_echo, flow: flow_for_echo }
+    PtyChild { killer, alive, clean_exit, output: sender_for_echo, flow: flow_for_echo }
 }
 
 pub trait Transport: Send {
@@ -221,6 +226,12 @@ pub trait Transport: Send {
     /// Whether a paced paste sends each line only once the device has
     /// echoed the one before (a serial line: see session/paste.rs).
     fn paste_waits_for_echo(&self) -> bool {
+        false
+    }
+
+    /// The process has ended, and reported success. plink does for a session
+    /// left with `exit`, not for a connection that failed.
+    fn exited_cleanly(&self) -> bool {
         false
     }
 

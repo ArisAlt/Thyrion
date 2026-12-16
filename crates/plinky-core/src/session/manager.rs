@@ -8,7 +8,7 @@ use crate::transport::local::LocalTransport;
 use crate::transport::plink::PlinkTransport;
 use crate::transport::telnet::{NetTarget, NetTransport};
 use crate::session::flow::{FlowGate, OUTPUT_WINDOW};
-use crate::session::state_machine::{PreAuthStateMachine, PreAuthAction, SessionState, HostKeyPromptInfo};
+use crate::session::state_machine::{CloseReason, PreAuthStateMachine, PreAuthAction, SessionState, HostKeyPromptInfo};
 use crate::session::ring_buffer::ScrollbackRingBuffer;
 
 mod output_reader;
@@ -801,15 +801,26 @@ impl SessionRegistry {
         }
     }
 
-    /// Whether an ended session was cut off (plink's "FATAL ERROR:" in its
-    /// last output) rather than left with `exit`: only the first reconnects
-    /// by itself.
+    /// Whether a session's login is over. For a page that made its tab after
+    /// `subscribe_live` told of it.
+    pub fn is_live(&self, id: &str) -> bool {
+        self.sessions.lock().unwrap().get(id).is_some_and(|s| s.state_machine.is_live())
+    }
+
+    /// Whether an ended session was cut off rather than left with `exit`:
+    /// only the first reconnects by itself. plink says "FATAL ERROR:" as its
+    /// last words and exits with an error. The same words earlier in the
+    /// output are the session's own, such as a log on screen.
     pub fn ended_by_error(&self, id: &str) -> bool {
         const TAIL: usize = 1024;
         let lock = self.sessions.lock().unwrap();
         let Some(s) = lock.get(id) else { return false };
         let (text, _) = s.scrollback.get_since(s.scrollback.total_bytes_written().saturating_sub(TAIL));
-        matches!(s.state_machine.state(), SessionState::Closed(_)) && String::from_utf8_lossy(&text).contains("FATAL ERROR:")
+        match s.state_machine.state() {
+            SessionState::Closed(CloseReason::AuthFailed(why)) => why.contains("FATAL ERROR:"),
+            SessionState::Closed(CloseReason::Ok) => !s.transport.exited_cleanly() && last_words_are_fatal(&text),
+            _ => false,
+        }
     }
 
     pub fn detach_session(&self, id: &str) -> Result<()> {
@@ -892,6 +903,47 @@ impl SessionRegistry {
     pub fn is_session_live(&self, id: &str) -> bool {
         let lock = self.sessions.lock().unwrap();
         lock.get(id).map(|s| s.state_machine.is_live()).unwrap_or(false)
+    }
+}
+
+/// Whether output ends in plink's "FATAL ERROR: …": its last line with text,
+/// Thyrion's own closing notice and escape sequences aside. Not at the start
+/// of the line: plink writes it right after the prompt the session was at.
+fn last_words_are_fatal(output: &[u8]) -> bool {
+    static ESCAPES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-Z\\^_=>]").unwrap()
+    });
+    let text = String::from_utf8_lossy(output);
+    let text = ESCAPES.replace_all(&text, "");
+    text.split(['\r', '\n'])
+        .map(str::trim)
+        .rfind(|line| !line.is_empty() && !line.starts_with("[Thyrion:"))
+        .is_some_and(|line| line.contains("FATAL ERROR:"))
+}
+
+#[cfg(test)]
+mod last_words_tests {
+    use super::last_words_are_fatal;
+
+    #[test]
+    fn a_dropped_connection_ends_in_plinks_error() {
+        for output in [
+            "Router#FATAL ERROR: Remote side unexpectedly closed network connection\r\n\r\n[Thyrion: Session closed]\r\n",
+            "\r\nFATAL ERROR: Network error: Connection reset by peer\r\n\x1b[?25h\x1b]0;plink\x07\r\n[Thyrion: Session closed]\r\n",
+        ] {
+            assert!(last_words_are_fatal(output.as_bytes()), "{output:?}");
+        }
+    }
+
+    #[test]
+    fn a_log_on_screen_before_exit_does_not() {
+        for output in [
+            "$ cat plink.log\r\nFATAL ERROR: Network error: Connection refused\r\n$ exit\r\nlogout\r\n\r\n[Thyrion: Session closed]\r\n",
+            "FATAL ERROR: x\r\nRouter#exit\r\n\r\n[Thyrion: Session closed]\r\n",
+            "",
+        ] {
+            assert!(!last_words_are_fatal(output.as_bytes()), "{output:?}");
+        }
     }
 }
 

@@ -25,17 +25,17 @@ vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: function WebglAddon() { retur
 
 const bridge = vi.hoisted(() => ({
   closes: 0, closed: false, attached: null as unknown,
-  finishStart: null as null | (() => void),
+  finishStart: null as null | (() => void), cutOff: true, output: null as null | ((b: Uint8Array) => void),
 }));
 vi.mock('../services/tauriBridge', async (orig) => ({
   ...(await orig<typeof import('../services/tauriBridge')>()),
   isTauriEnvironment: () => true,
-  attachTerminalSession: async () => bridge.attached,
+  attachTerminalSession: async (_id: string, _seq: number, cb: (b: Uint8Array) => void) => { bridge.output = cb; return bridge.attached; },
   isSessionClosed: () => bridge.closed,
   reopenSessionId: () => { bridge.closed = false; },
   closeTerminalSession: async () => { bridge.closes += 1; bridge.closed = true; },
   readPuttySession: async () => ({ extra: { PlinkyAutoReconnect: '1' } }),
-  sessionEndedByError: async () => true,
+  sessionEndedByError: async () => bridge.cutOff,
   startTerminalSession: () => new Promise((resolve) => { bridge.finishStart = () => resolve({ started: true }); }),
 }));
 
@@ -77,6 +77,20 @@ describe('coming back to a tab', () => {
     expect(document.body.textContent).toMatch(/reconnecting in/i);
     unmount();
     forgetTabRuntime('c1');
+  });
+
+  it.each([[true, 1], [false, 0]])('one on screen that ends reconnects only if it was cut off (%s)', async (cutOff, attempts) => {
+    bridge.cutOff = cutOff;
+    bridge.attached = { ...ended, is_live: true, ended: false };
+    const { unmount } = render(<TerminalView tab={{ ...tab, status: 'live' }} onUpdateTab={() => {}} />);
+    await settle();
+    // The words alone can be a log the user was reading before `exit`.
+    await act(async () => { bridge.output!(new TextEncoder().encode('FATAL ERROR: x\r\n[Thyrion: Session closed]\r\n')); });
+    await settle();
+    expect(tabRuntime('c1').attempts).toBe(attempts);
+    unmount();
+    forgetTabRuntime('c1');
+    bridge.cutOff = true;
   });
 
   it('still shows its script and its paste, until they end', async () => {
