@@ -163,6 +163,14 @@ export const SftpDualPane: React.FC<SftpDualPaneProps> = ({
   // could let an older listing land after a newer one. Only the latest wins.
   const remoteSeq = useRef(0);
   const localSeq = useRef(0);
+  // Where each side is, or is on its way to. A transfer, a delete or a new
+  // folder takes a while and then lists its folder again: only if that is
+  // still the one shown. It listed the old server's folder in the new
+  // server's pane, and the next Delete went there.
+  const remoteAt = useRef({ server: sessionKey, path: remotePath });
+  const localAt = useRef(localPath);
+  const sessionKeyRef = useRef(sessionKey);
+  sessionKeyRef.current = sessionKey;
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -174,6 +182,9 @@ export const SftpDualPane: React.FC<SftpDualPaneProps> = ({
 
   const loadRemote = useCallback(async (path: string | null, t: SftpTarget) => {
     const seq = ++remoteSeq.current;
+    const before = remoteAt.current;
+    const server = sessionKeyRef.current;
+    remoteAt.current = { server, path };
     setRemoteLoading(true);
     setRemoteError(null);
     try {
@@ -181,11 +192,13 @@ export const SftpDualPane: React.FC<SftpDualPaneProps> = ({
       const dir = path ?? await sftpRemoteHome(t);
       const files = await sftpList(t, dir);
       if (seq !== remoteSeq.current) return;
+      remoteAt.current = { server, path: dir };
       setRemotePath(dir);
       setRemoteDraft(dir);
       setRemoteFiles(withParent(files, dir === '/'));
     } catch (e) {
       if (seq !== remoteSeq.current) return;
+      if (before.server === server) remoteAt.current = before; // still shown
       setRemoteError(String(e));
     } finally {
       if (seq === remoteSeq.current) setRemoteLoading(false);
@@ -194,18 +207,35 @@ export const SftpDualPane: React.FC<SftpDualPaneProps> = ({
 
   const loadLocal = useCallback(async (path: string | null) => {
     const seq = ++localSeq.current;
+    const before = localAt.current;
+    localAt.current = path;
     setLocalError(null);
     try {
       const dir = path ?? await getLocalHomeDir();
       const files = await listLocalFiles(dir);
       if (seq !== localSeq.current) return;
+      localAt.current = dir;
       setLocalPath(dir);
       setLocalDraft(dir);
       setLocalFiles(withParent(files, isRoot(dir)));
     } catch (e) {
-      if (seq === localSeq.current) setLocalError(String(e));
+      if (seq !== localSeq.current) return;
+      localAt.current = before; // still shown
+      setLocalError(String(e));
     }
   }, []);
+
+  /** Lists a folder again after something changed in it, if it is still shown. */
+  const relistRemote = async (server: string, dir: string, t: SftpTarget) => {
+    if (remoteAt.current.server === server && remoteAt.current.path === dir) await loadRemote(dir, t);
+  };
+  const relistLocal = async (dir: string) => {
+    if (localAt.current === dir) await loadLocal(dir);
+  };
+  /** An error from a server that isn't shown any more stays off the pane. */
+  const remoteFailed = (server: string, e: unknown) => {
+    if (sessionKeyRef.current === server) setRemoteError(String(e));
+  };
 
   // A different session starts over on the new server.
   useEffect(() => {
@@ -282,7 +312,7 @@ export const SftpDualPane: React.FC<SftpDualPaneProps> = ({
     const dest = joinRemote(remotePath, entry.name);
     const src = joinLocal(localPath, entry.name);
     const dir = remotePath;
-    await runTransfer('upload', entry, () => sftpUpload(target, src, dest), () => loadRemote(dir, target));
+    await runTransfer('upload', entry, () => sftpUpload(target, src, dest), () => relistRemote(sessionKey, dir, target));
   };
 
   const download = async (entry: SftpFileEntry) => {
@@ -295,7 +325,7 @@ export const SftpDualPane: React.FC<SftpDualPaneProps> = ({
     const src = joinRemote(remotePath, entry.name);
     const dest = joinLocal(localPath, entry.name);
     const dir = localPath;
-    await runTransfer('download', entry, () => sftpDownload(target, src, dest), () => loadLocal(dir));
+    await runTransfer('download', entry, () => sftpDownload(target, src, dest), () => relistLocal(dir));
   };
 
   const handleUploadSelected = () => {
@@ -318,9 +348,9 @@ export const SftpDualPane: React.FC<SftpDualPaneProps> = ({
     }
     try {
       await sftpMkdir(target, joinRemote(remotePath, name));
-      await loadRemote(remotePath, target);
+      await relistRemote(sessionKey, remotePath, target);
     } catch (e) {
-      setRemoteError(String(e));
+      remoteFailed(sessionKey, e);
     }
   };
 
@@ -332,9 +362,9 @@ export const SftpDualPane: React.FC<SftpDualPaneProps> = ({
     try {
       await sftpRemove(target, joinRemote(remotePath, entry.name), entry.isDir);
       setSelectedRemote(null);
-      await loadRemote(remotePath, target);
+      await relistRemote(sessionKey, remotePath, target);
     } catch (e) {
-      setRemoteError(String(e));
+      remoteFailed(sessionKey, e);
     }
   };
 

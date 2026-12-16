@@ -8,7 +8,8 @@ import {
   VAULT_CHANGED_EVENT,
 } from '../../services/tauriBridge';
 import { VaultUnlockDialog } from '../vault/VaultUnlockDialog';
-import { sessionsUsingVaultEntry } from '../../services/vaultKeys';
+import { sessionsUsingVaultEntry, vaultKeyToWrite } from '../../services/vaultKeys';
+import { askConfirm } from '../../services/confirm';
 import { LogonAction, parseLogonActions, serializeLogonActions } from '../../services/tabColors';
 import { SESSION_SAVED_EVENT, SessionSavedDetail, sessionLookFrom, pasteLineDelayFrom, keepaliveSecondsFrom, keepaliveKeys } from '../../services/appEvents';
 import { GeneralTab } from './session/GeneralTab';
@@ -531,21 +532,32 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
         // Saved without the vault: nothing is written to it, and the session
         // keeps only the entry it already had (one it can't check is not
         // linked: a link to an entry that isn't there finds nothing).
-        const finalKeyId = vaultKeyId.trim() || `session:${sessionName}`;
-        if (finalKeyId !== savedVaultKey) delete extra.PlinkyVaultKey;
+        const keptKey = vaultKeyId.trim() || `session:${sessionName}`;
+        if (keptKey !== savedVaultKey) delete extra.PlinkyVaultKey;
       } else if (vaultMode === 'new') {
-        const finalKeyId = vaultKeyId.trim() || `session:${sessionName}`;
+        // The entry shown, and the one written. A session saved under a new
+        // name gets one of its own: its password was written into the old
+        // session's entry, and the old device was then sent it.
+        const shownKeyId = vaultKeyId.trim() || `session:${sessionName}`;
+        const finalKeyId = vaultKeyToWrite({
+          typedKey: vaultKeyId, sessionName, editing: editingSession?.name, savedKey: savedVaultKey,
+          changes: !!vaultPassword || !!vaultEnablePassword || removeEnable,
+        });
         if ((vaultPassword || vaultEnablePassword) && noVault) {
           setVaultSaveError(NO_VAULT_MESSAGE);
           setTab('credentials');
           return;
         }
-        const exists = vaultEntries.some(v => v.id === finalKeyId);
+        // Asked again: a vault unlocked by this very Save had no list yet.
+        const entriesNow = await vaultListEntriesMeta().catch(() => vaultEntries);
+        const exists = entriesNow.some(v => v.id === shownKeyId);
         if (vaultPassword || vaultEnablePassword || (exists && removeEnable)) {
           const now = Math.floor(Date.now() / 1000);
           // Left blank, a password stays what it was: replacing the login
           // password used to drop the enable password with it.
-          const prev = exists ? await vaultGetEntry(finalKeyId) : null;
+          // A copy starts from what the old session's entry held.
+          const own = finalKeyId !== shownKeyId;
+          const prev = exists ? await vaultGetEntry(shownKeyId) : null;
           const keptEnable = removeEnable ? undefined : prev?.enable_secret;
           const entry: VaultEntry = {
             id: finalKeyId,
@@ -554,8 +566,8 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
             // a different password.
             secret: vaultPassword || prev?.secret || '',
             enable_secret: vaultEnablePassword || keptEnable || undefined,
-            notes: prev?.notes || `Saved credentials for session "${sessionName}"`,
-            created_at: prev?.created_at ?? now,
+            notes: (!own && prev?.notes) || `Saved credentials for session "${sessionName}"`,
+            created_at: (!own && prev?.created_at) || now,
             updated_at: now,
           };
           // A console may ask for no login, only an enable password: an
@@ -571,13 +583,24 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
             // Remove took the entry's only password. Saving it empty was
             // refused, so the Remove could never be saved: drop the entry
             // instead, or only this session's link when others use it.
-            if (vaultEntryUsers(finalKeyId).length === 0 && !(await vaultDelete(finalKeyId))) {
+            if (!own && vaultEntryUsers(finalKeyId, entriesNow).length === 0 && !(await vaultDelete(finalKeyId))) {
               setVaultSaveError(`The enable password wasn't removed: vault entry "${finalKeyId}" couldn't be deleted. Unlock the vault (Vault in the top bar), then save again.`);
               setTab('credentials');
               return;
             }
             delete extra.PlinkyVaultKey;
           } else {
+            // An entry other sessions log in with too (a duplicated session
+            // keeps the original's): theirs changed without a word.
+            const others = vaultEntryUsers(finalKeyId, entriesNow);
+            if (others.length > 0 && !(await askConfirm({
+              title: `Change the password of ${others.map(n => `"${n}"`).join(', ')} too?`,
+              body: `The vault entry "${finalKeyId}" is shared. To give "${sessionName}" a password of its own, cancel and type another Vault Key ID, such as session:${sessionName}.`,
+              confirmLabel: 'Change for all',
+            }))) {
+              setTab('credentials');
+              return;
+            }
             // This failed silently when the vault was locked: the dialog
             // closed, the session was linked to an entry that didn't exist,
             // and the password was simply gone. Stay open and say why.
@@ -669,8 +692,20 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
   // finding it under one of the backend's fallback names (a bare session
   // name, user@host, host). Only the link and "session:<name>" were
   // counted, so an entry shared through a fallback name was deleted.
-  const vaultEntryUsers = (key: string) =>
-    sessionsUsingVaultEntry(key, savedSessions, new Set(vaultEntries.map(v => v.id)), editingSession?.name);
+  const vaultEntryUsers = (key: string, entries = vaultEntries) =>
+    sessionsUsingVaultEntry(key, savedSessions, new Set(entries.map(v => v.id)),
+      // Under a new name the old session stays, and goes on using its entry.
+      editingSession && (!name.trim() || name.trim() === editingSession.name) ? editingSession.name : undefined);
+
+  // Under a new name, a password changed here goes to an entry of its own.
+  const ownVaultKey = (() => {
+    if (!editingSession || !name.trim()) return null;
+    const key = vaultKeyToWrite({
+      typedKey: vaultKeyId, sessionName: name.trim(), editing: editingSession.name, savedKey: savedVaultKey,
+      changes: !!vaultPassword || !!vaultEnablePassword || removeEnable,
+    });
+    return key !== (vaultKeyId.trim() || `session:${name.trim()}`) ? key : null;
+  })();
 
   // The tabs this protocol has. A dot marks one holding non-default settings.
   const visibleTabs: { id: SessionTab; label: string; on?: boolean }[] = [
@@ -771,7 +806,7 @@ export const NewSessionModal: React.FC<NewSessionModalProps> = ({
                 vaultState, setUnlockFor, vaultMode, setVaultMode, vaultEntries, selectedVaultKey,
                 setSelectedVaultKey, vaultKeyId, setVaultKeyId, savedVaultKey, vaultPassword, setVaultPassword,
                 vaultEnablePassword, setVaultEnablePassword, removeEnable, setRemoveEnable, vaultEntryUsers,
-                enableJumpHost, autoEnable, setAutoEnable, autoLogin, setAutoLogin
+                enableJumpHost, autoEnable, setAutoEnable, autoLogin, setAutoLogin, ownKey: ownVaultKey
               }} />
             </div>
 

@@ -162,4 +162,33 @@ describe('the transfer queue drawer (T-014)', () => {
     expect(queue()).toBeTruthy();
     expect(screen.getByText('1 failed')).toBeTruthy();
   });
+
+  it('a transfer that ends after the server was switched leaves the new one alone', async () => {
+    // It listed the old server's folder in the new server's pane, and the
+    // next Delete there used the old path.
+    let finish = () => {};
+    bridge.sftpDownload.mockResolvedValue(undefined);
+    bridge.sftpUpload.mockImplementation(() => new Promise<void>(r => { finish = r; }));
+    const { rerender } = render(<SftpDualPane sessionName="a" hostname="host-a" />);
+    await screen.findByText('report.pdf');
+    fireEvent.doubleClick(await screen.findByText('notes.txt'));
+    await waitFor(() => expect(bridge.sftpUpload).toHaveBeenCalledTimes(1));
+    bridge.sftpList.mockResolvedValue([file('on-b.txt')]);
+    rerender(<SftpDualPane sessionName="b" hostname="host-b" />);
+    await screen.findByText('on-b.txt');
+    const before = bridge.sftpList.mock.calls.length;
+    finish();
+    await screen.findByText('Done');
+    expect(bridge.sftpList.mock.calls.length).toBe(before);
+    expect(screen.getByText('on-b.txt')).toBeTruthy();
+  });
+
+  it('a transfer lists its folder again when it is still shown', async () => {
+    bridge.sftpUpload.mockResolvedValue(undefined);
+    render(<SftpDualPane sessionName="a" hostname="host-a" />);
+    await screen.findByText('report.pdf');
+    bridge.sftpList.mockResolvedValue([file('report.pdf'), file('new-on-server.txt')]);
+    fireEvent.doubleClick(await screen.findByText('notes.txt'));
+    expect(await screen.findByText('new-on-server.txt')).toBeTruthy();
+  });
 });

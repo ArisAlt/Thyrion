@@ -106,6 +106,8 @@ pub struct SerialTransport {
     /// The line this transport opened: a saved session moved to another
     /// one needs a reconnect, not a reconfigure.
     line: String,
+    /// Last, so that it is dropped after the port.
+    _hold: Arc<LineHold>,
 }
 
 /// Whether two names are the same line: COM names are case-insensitive,
@@ -120,12 +122,54 @@ fn is_wait(e: &std::io::Error) -> bool {
     matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::Interrupted | ErrorKind::WouldBlock)
 }
 
+/// A line this process has open, kept by everything that holds its handle
+/// (the transport and both its threads) and let go after the handle.
+struct LineHold {
+    line: String,
+    alive: Arc<AtomicBool>,
+}
+
+static HELD: std::sync::Mutex<Vec<std::sync::Weak<LineHold>>> = std::sync::Mutex::new(Vec::new());
+
+/// How long a closed line may take to let go of its handle: its threads
+/// notice within 100 ms, 250 ms on Windows.
+const RELEASE_WAIT: Duration = Duration::from_secs(1);
+
+impl LineHold {
+    /// Registers an open line. Call once it is open.
+    fn new(line: &str, alive: Arc<AtomicBool>) -> Arc<Self> {
+        let hold = Arc::new(Self { line: line.to_string(), alive });
+        HELD.lock().unwrap().push(Arc::downgrade(&hold));
+        hold
+    }
+
+    /// Waits for a closed session on `line` to let go of it. Reconnect
+    /// closes and opens at once, and the old handle, still open for those
+    /// 100 ms, had the line "in use": every Reconnect on a live console
+    /// failed. A line another tab still uses is not waited for.
+    fn wait_for_release(line: &str) {
+        let until = std::time::Instant::now() + RELEASE_WAIT;
+        while std::time::Instant::now() < until {
+            let closing = {
+                let mut held = HELD.lock().unwrap();
+                held.retain(|h| h.strong_count() > 0);
+                held.iter().filter_map(|h| h.upgrade()).any(|h| same_line(&h.line, line) && !h.alive.load(Ordering::Relaxed))
+            };
+            if !closing {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 impl SerialTransport {
     /// Opens the line and starts a reader thread forwarding bytes to
     /// `out_tx`. When the device goes away (unplugged) the thread exits and
     /// drops `out_tx`, which the session manager reports as a closed session.
     #[cfg(not(windows))]
     pub fn open(config: &SerialConfig, out_tx: mpsc::UnboundedSender<Vec<u8>>) -> Result<Self> {
+        LineHold::wait_for_release(&config.line);
         let open_err = |e: serialport::Error| {
             PlinkyError::ProcessError(format!("Failed to open serial line {}: {e}", config.line))
         };
@@ -140,10 +184,12 @@ impl SerialTransport {
         #[cfg(target_os = "linux")]
         let low_latency = linux::LowLatency::set(std::os::fd::AsRawFd::as_raw_fd(&port));
         let mut reader = port.try_clone().map_err(open_err)?;
-        let mut writer = port.try_clone().map_err(open_err)?;
+        let writer = port.try_clone().map_err(open_err)?;
 
         let alive = Arc::new(AtomicBool::new(true));
+        let hold = LineHold::new(&config.line, alive.clone());
         let alive_reader = alive.clone();
+        let reader_hold = hold.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 4096];
             while alive_reader.load(Ordering::Relaxed) {
@@ -160,6 +206,8 @@ impl SerialTransport {
                 }
             }
             alive_reader.store(false, Ordering::Relaxed);
+            drop(reader);
+            drop(reader_hold);
         });
 
         // Writes run on their own thread so a slow line never holds the
@@ -168,7 +216,11 @@ impl SerialTransport {
         // A timeout here is that wait, not a failure.
         let (writer_tx, writer_rx) = std_mpsc::channel::<Vec<u8>>();
         let alive_writer = alive.clone();
+        let writer_hold = hold.clone();
         std::thread::spawn(move || {
+            // Dropped in reverse order: the handle, then the hold.
+            let _hold = writer_hold;
+            let mut writer = writer;
             for data in writer_rx {
                 let mut sent = 0;
                 while sent < data.len() {
@@ -194,6 +246,7 @@ impl SerialTransport {
             writer_tx,
             alive,
             line: config.line.clone(),
+            _hold: hold,
         })
     }
 
@@ -211,12 +264,14 @@ impl SerialTransport {
     /// sometimes.
     #[cfg(windows)]
     pub fn open(config: &SerialConfig, out_tx: mpsc::UnboundedSender<Vec<u8>>) -> Result<Self> {
+        LineHold::wait_for_release(&config.line);
         let port = win::ComPort::open(config)
             .map(Arc::new)
             .map_err(|e| PlinkyError::ProcessError(format!("Failed to open serial line {}: {e}", config.line)))?;
 
         let alive = Arc::new(AtomicBool::new(true));
-        let (reader, alive_reader) = (port.clone(), alive.clone());
+        let hold = LineHold::new(&config.line, alive.clone());
+        let (reader, alive_reader, reader_hold) = (port.clone(), alive.clone(), hold.clone());
         std::thread::spawn(move || {
             let mut buf = [0u8; 4096];
             while alive_reader.load(Ordering::Relaxed) {
@@ -253,13 +308,18 @@ impl SerialTransport {
                 }
             }
             alive_reader.store(false, Ordering::Relaxed);
+            drop(reader);
+            drop(reader_hold);
         });
 
         // Its own thread, for the same reason as on Unix: a device's XOFF
         // can hold a write for as long as it likes.
         let (writer_tx, writer_rx) = std_mpsc::channel::<Vec<u8>>();
-        let (writer, alive_writer) = (port.clone(), alive.clone());
+        let (writer, alive_writer, writer_hold) = (port.clone(), alive.clone(), hold.clone());
         std::thread::spawn(move || {
+            // Dropped in reverse order: the handle, then the hold.
+            let _hold = writer_hold;
+            let writer = writer;
             for data in writer_rx {
                 let mut sent = 0;
                 while sent < data.len() {
@@ -278,7 +338,7 @@ impl SerialTransport {
             }
         });
 
-        Ok(Self { port, writer_tx, alive, line: config.line.clone() })
+        Ok(Self { port, writer_tx, alive, line: config.line.clone(), _hold: hold })
     }
 }
 
@@ -1010,6 +1070,32 @@ mod line_tests {
         took.sort();
         assert!(took[took.len() / 2] < Duration::from_millis(5), "median round trip {:?}", took[took.len() / 2]);
         assert!(took[took.len() - 1] < Duration::from_millis(50), "slowest round trip {:?}", took[took.len() - 1]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reconnect_opens_the_line_it_just_closed() {
+        // Reconnect closes the session and opens the same line at once. The
+        // old handle was still open for up to 100 ms, and every Reconnect on
+        // a live console failed with the line in use.
+        let (_console, line) = pty();
+        let registry = crate::session::manager::SessionRegistry::new();
+        for _ in 0..5 {
+            let (tx, _rx) = mpsc::unbounded_channel();
+            registry.create_serial_session("s", "R1", &config(&line), None, tx).expect("the line opens again");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            registry.close_session("s").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_line_another_tab_is_using_is_refused_at_once() {
+        let (_console, line) = pty();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let _open = SerialTransport::open(&config(&line), tx).unwrap();
+        let (tx, _rx2) = mpsc::unbounded_channel();
+        let started = Instant::now();
+        assert!(SerialTransport::open(&config(&line), tx).is_err());
+        assert!(started.elapsed() < RELEASE_WAIT / 2, "not waited for");
     }
 
     #[test]

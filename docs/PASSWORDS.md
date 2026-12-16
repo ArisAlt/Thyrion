@@ -62,6 +62,18 @@ it locked, Save stores the change straight away and the session keeps its
 entry. The vault is asked for only when a password is typed or removed, or
 the session is pointed at a different entry.
 
+### A session saved under a new name, and shared entries
+
+A session saved under a new name starts out on the old session's entry. As
+soon as a password is typed or removed for it, it gets an entry of its own
+(`session:<new name>`), and the old session keeps its password. The
+Credentials tab says so.
+
+Several sessions can share one entry. Saving a changed password for one of
+them names the others and asks before it changes theirs too.
+
+The Vault screen's **Add Credential** refuses a name the vault already has.
+
 ## When a password leaves the vault
 
 ### Logging in to an SSH session

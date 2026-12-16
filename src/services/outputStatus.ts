@@ -41,6 +41,9 @@ export function sessionEnded(text: string, reachedLive = false): boolean {
   return CLOSED_NOTICES.some(n => text.includes(n)) || (!reachedLive && text.includes('FATAL ERROR:'));
 }
 
+/** A connection over the network, which can drop and come back. */
+export const isNetworkProtocol = (protocol?: string) => !protocol || protocol === 'SSH' || protocol === 'Telnet';
+
 /**
  * Whether an ended session reconnects by itself: the session asks for it,
  * a network one, and plink said the connection failed (a clean `exit`

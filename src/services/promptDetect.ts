@@ -49,7 +49,17 @@ export interface TypedInput {
  */
 export const UNKNOWN_LINE = '\x1b';
 
+/**
+ * What the terminal answers by itself when a device asks (its type, the
+ * cursor's place, a colour) or the window gains or loses focus. Nobody typed
+ * it, so it changes nothing. ESC[1;2R to ESC[1;8R are left out: they are
+ * also F3 with Shift, Alt or Ctrl.
+ */
+const TERMINAL_REPORT =
+  /^(?:\x1b\[(?:[?>=][\d;]*(?:c|R|n|\$y)|(?!1;[2-8]R)\d+;\d+R|0n|[IO])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;
+
 export function trackTypedInput(state: TypedInput, data: string, now: number): TypedInput {
+  if (TERMINAL_REPORT.test(data)) return state;
   if (data.startsWith('\x1b')) return { ...state, line: null };
   let line = state.line;
   let submitted = state.submitted;
@@ -81,10 +91,18 @@ export function isPrivilegeCommand(line: string): boolean {
  * Whether a line the user just submitted was a command, as opposed to part
  * of logging in: a username typed at a Username: prompt, a password typed
  * at a Password: prompt, or an Enter to wake a quiet console.
+ *
+ * The device echoes a username as it is typed, so by the Enter the output
+ * ends in "Username: admin", not in the prompt. Looking for the prompt at
+ * the very end took every typed username for a command, and the console's
+ * automatic password never followed it. A command prompt earlier on the
+ * line (#, >, $, %) means the words are part of a command.
  */
 export function isCommandSubmission(line: string, recent: string): boolean {
   if (line.trim() === '') return false;
-  return !isUsernamePrompt(recent) && classifyPasswordPrompt(recent) === null;
+  const lastLine = recent.replace(/\r/g, '').split('\n').pop() ?? '';
+  if (/^[^#>$%]*(?:user\s?name|login)\s*:/i.test(lastLine)) return false;
+  return classifyPasswordPrompt(recent) === null;
 }
 
 /**

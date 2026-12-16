@@ -213,6 +213,20 @@ pub fn run() {
                     }
                 }
             });
+            // And every login that finished.
+            let live_handle = app.handle().clone();
+            let mut live_rx = reg_for_setup.subscribe_live();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match live_rx.recv().await {
+                        Ok(id) => {
+                            let _ = live_handle.emit("session:live", &id);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
+                }
+            });
             let app_handle = app.handle().clone();
             let mut rx = reg_for_setup.subscribe_prompts();
             // tauri::async_runtime::spawn, NOT tokio::spawn: setup() runs
@@ -242,6 +256,7 @@ pub fn run() {
             gpu_available,
             is_session_connected,
             is_session_ended,
+            session_ended_by_error,
             set_session_locked,
             pick_script_file,
             run_script,

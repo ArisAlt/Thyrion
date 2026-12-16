@@ -44,6 +44,7 @@ function renderExplorer(overrides: Partial<React.ComponentProps<typeof SessionEx
     tabs: [],
     activeTabId: null,
     onConnectSession: vi.fn(),
+    onConnectAll: vi.fn(),
     onOpenSftp: vi.fn(),
     onCreateSession: vi.fn(),
     onEditSession: vi.fn(),
@@ -91,13 +92,13 @@ describe('SessionExplorer nested folders', () => {
     const dialog = screen.getByRole('dialog', { name: 'Connect all sessions' });
     expect(textOf(dialog)).toContain('Open 3 sessions?');
     fireEvent.click(screen.getByText('Cancel'));
-    expect(props.onConnectSession).not.toHaveBeenCalled();
+    expect(props.onConnectAll).not.toHaveBeenCalled();
 
     fireEvent.contextMenu(folderHeader('Corp 1'), { clientX: 10, clientY: 10 });
     fireEvent.click(screen.getByText('Connect All (3)...'));
     fireEvent.click(screen.getByText('Open 3'));
-    expect(props.onConnectSession).toHaveBeenCalledTimes(3);
-    expect(props.onConnectSession).toHaveBeenCalledWith(sessions[0], true);
+    expect(props.onConnectAll).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(props.onConnectAll).mock.calls[0][0].map((x: PuttySession) => x.name).sort()).toEqual(['db-prod', 'site1-jump', 'web-prod']);
   });
 
   it('New Session Here opens the editor for that folder, full path and all', () => {

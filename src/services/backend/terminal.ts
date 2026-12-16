@@ -60,19 +60,33 @@ const backgroundStarts = new Map<string, Promise<void>>();
  * when it's first shown.
  */
 export function startSessionInBackground(tab: {
-  id: string; sessionName: string; hostname?: string; port?: number; username?: string; protocol?: string;
+  id: string; sessionName: string; hostname?: string; port?: number; username?: string; protocol?: string; title?: string;
 }): Promise<boolean> {
   let started = false;
   const start = (async () => {
     const r = await startTerminalSession(
       tab.id, tab.sessionName, false, 120, 32, () => {},
-      tab.hostname, tab.port, tab.username, undefined, targetProtocolOf(tab.protocol),
+      tab.hostname, tab.port, tab.username, undefined, targetProtocolOf(tab.protocol), tab.title,
     );
     started = r.started;
-    if (r.started) await detachTerminalSession(tab.id);
-  })().finally(() => backgroundStarts.delete(tab.id));
-  backgroundStarts.set(tab.id, start);
+    if (!r.started) return;
+    // Its tab was closed while it started: the close found no session.
+    if (isSessionClosed(tab.id)) await closeTerminalSession(tab.id);
+    else await detachTerminalSession(tab.id);
+  })();
+  trackStart(tab.id, start);
   return start.then(() => started);
+}
+
+/** Makes a view that appears for `tabId` wait for this start (or restart)
+ *  before it looks for the tab's session. */
+export function trackStart(tabId: string, start: Promise<void>) {
+  const before = backgroundStarts.get(tabId);
+  const all = before ? Promise.all([before, start]).then(() => {}) : start;
+  const tracked = all.catch(() => {}).finally(() => {
+    if (backgroundStarts.get(tabId) === tracked) backgroundStarts.delete(tabId);
+  });
+  backgroundStarts.set(tabId, tracked);
 }
 
 /** The in-flight background start for a tab, if any. */
@@ -333,6 +347,27 @@ export async function listenSessionEnded(
   if (!isTauriEnvironment()) return null;
   const { listen } = await import('@tauri-apps/api/event');
   return listen<string>('session:ended', (event) => callback(event.payload));
+}
+
+/** A session's login is over. Not sent for one with no login (telnet, raw,
+ *  serial, a local shell): see listenSessionConnected. */
+export async function listenSessionLive(
+  callback: (sessionId: string) => void
+): Promise<(() => void) | null> {
+  if (!isTauriEnvironment()) return null;
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<string>('session:live', (event) => callback(event.payload));
+}
+
+/** Whether an ended session was cut off, not left with `exit`. */
+export async function sessionEndedByError(sessionId: string): Promise<boolean> {
+  if (!isTauriEnvironment()) return false;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<boolean>('session_ended_by_error', { sessionId });
+  } catch {
+    return false;
+  }
 }
 
 /** For a tab made after `session:ended` went by. */

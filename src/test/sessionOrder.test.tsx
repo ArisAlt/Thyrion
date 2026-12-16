@@ -68,7 +68,7 @@ function renderExplorer(sessions: PuttySession[]) {
   const onMoveToFolder = vi.fn();
   const props = {
     sessions, tabs: [], activeTabId: null,
-    onConnectSession: vi.fn(), onOpenSftp: vi.fn(), onCreateSession: vi.fn(),
+    onConnectSession: vi.fn(), onConnectAll: vi.fn(), onOpenSftp: vi.fn(), onCreateSession: vi.fn(),
     onEditSession: vi.fn(), onMoveToFolder, onFoldersChanged: vi.fn(),
   };
   render(<SessionExplorer {...props} />);

@@ -7,7 +7,7 @@ import { Radio, Send, Terminal, AlertTriangle, X } from 'lucide-react';
 
 interface SyncBroadcastBarProps {
   /** Open tabs, to say before sending how many sessions a command reaches. */
-  tabs: Pick<TerminalTab, 'id' | 'status' | 'syncChannel'>[];
+  tabs: Pick<TerminalTab, 'id' | 'status' | 'syncChannel' | 'locked'>[];
   onClose?: () => void;
 }
 
@@ -33,9 +33,11 @@ export const SyncBroadcastBar: React.FC<SyncBroadcastBarProps> = ({ tabs }) => {
     setArmed(false);
   };
 
-  // Same rule as the backend's router: only live sessions receive input.
+  // Same rule as the backend's router: only live sessions receive input,
+  // and none that is locked. A tab not on screen counts too: App marks it
+  // live when the backend says its login is over.
   const liveTargets = tabs.filter(t =>
-    t.status === 'live' && (broadcastTarget === 'all' || t.syncChannel === broadcastTarget)
+    t.status === 'live' && !t.locked && (broadcastTarget === 'all' || t.syncChannel === broadcastTarget)
   ).length;
 
   const executeBroadcast = async (cmd: string) => {

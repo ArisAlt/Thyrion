@@ -163,6 +163,8 @@ pub struct SessionRegistry {
     prompt_tx: broadcast::Sender<PromptEvent>,
     /// Ids of sessions that ended by themselves (see `subscribe_ended`).
     ended_tx: broadcast::Sender<String>,
+    /// Ids of sessions whose login is over (see `subscribe_live`).
+    live_tx: broadcast::Sender<String>,
     sync_router: Arc<Mutex<crate::sync::router::SyncInputRouter>>,
 }
 
@@ -170,11 +172,13 @@ impl SessionRegistry {
     pub fn new() -> Self {
         let (prompt_tx, _) = broadcast::channel(64);
         let (ended_tx, _) = broadcast::channel(64);
+        let (live_tx, _) = broadcast::channel(64);
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             locked: Arc::new(Mutex::new(std::collections::HashSet::new())),
             prompt_tx,
             ended_tx,
+            live_tx,
             sync_router: Arc::new(Mutex::new(crate::sync::router::SyncInputRouter::new())),
         }
     }
@@ -192,6 +196,13 @@ impl SessionRegistry {
     /// stayed "live" (e2e suite on a Windows runner).
     pub fn subscribe_ended(&self) -> broadcast::Receiver<String> {
         self.ended_tx.subscribe()
+    }
+
+    /// Sessions whose login is over, so that a tab behind the front one,
+    /// which has no view to read its output, is shown connected too. The
+    /// broadcast bar counts by that: it said 1 and sent to 4.
+    pub fn subscribe_live(&self) -> broadcast::Receiver<String> {
+        self.live_tx.subscribe()
     }
 
     /// Spawns a local shell session.
@@ -788,6 +799,17 @@ impl SessionRegistry {
             Some(s) => matches!(s.state_machine.state(), SessionState::Closed(_)) || !s.transport.is_alive(),
             None => true,
         }
+    }
+
+    /// Whether an ended session was cut off (plink's "FATAL ERROR:" in its
+    /// last output) rather than left with `exit`: only the first reconnects
+    /// by itself.
+    pub fn ended_by_error(&self, id: &str) -> bool {
+        const TAIL: usize = 1024;
+        let lock = self.sessions.lock().unwrap();
+        let Some(s) = lock.get(id) else { return false };
+        let (text, _) = s.scrollback.get_since(s.scrollback.total_bytes_written().saturating_sub(TAIL));
+        matches!(s.state_machine.state(), SessionState::Closed(_)) && String::from_utf8_lossy(&text).contains("FATAL ERROR:")
     }
 
     pub fn detach_session(&self, id: &str) -> Result<()> {

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { PuttySession } from '../../types/session';
 import { detectPutty } from '../../services/tauriBridge';
+import { tabTargetOf } from '../../services/tabUpdate';
 import { 
   Terminal, 
   Plus, 
@@ -18,6 +19,8 @@ import {
 
 interface TitleBarProps {
   onQuickConnect: (host: string, port: number, username?: string) => void;
+  /** A saved session picked from the suggestions: opened as it is saved. */
+  onOpenSession: (session: PuttySession) => void;
   onNewSession: () => void;
   activeView: 'sessions' | 'sftp' | 'tunnels' | 'keys' | 'vault';
   setActiveView: (view: 'sessions' | 'sftp' | 'tunnels' | 'keys' | 'vault') => void;
@@ -27,6 +30,7 @@ interface TitleBarProps {
 
 export const TitleBar: React.FC<TitleBarProps> = ({
   onQuickConnect,
+  onOpenSession,
   onNewSession,
   activeView,
   setActiveView,
@@ -111,7 +115,8 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     let port = 22;
 
     if (target.includes('@')) {
-      const atIdx = target.indexOf('@');
+      // The last one, as ssh and PuTTY do: user@corp.com@host.
+      const atIdx = target.lastIndexOf('@');
       username = target.slice(0, atIdx);
       target = target.slice(atIdx + 1);
     }
@@ -138,10 +143,20 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     setIsDropdownOpen(false);
   };
 
+  // A saved session connects with its own protocol, line, key, jump host and
+  // vault entry. Its host:port was dialled by SSH instead, so a telnet
+  // console got an SSH connection and a serial one went to "localhost".
+  const pickSuggestion = (item: { target: string; session?: PuttySession }) => {
+    if (!item.session) return executeConnect(item.target);
+    onOpenSession(item.session);
+    setQuickHost('');
+    setIsDropdownOpen(false);
+  };
+
   const handleQuickConnectSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (isDropdownOpen && selectedIndex >= 0 && combinedSuggestions[selectedIndex]) {
-      executeConnect(combinedSuggestions[selectedIndex].target);
+      pickSuggestion(combinedSuggestions[selectedIndex]);
     } else {
       executeConnect(quickHost);
     }
@@ -158,12 +173,16 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       return name.includes(q) || host.includes(q);
     })
     .slice(0, 6)
-    .map(s => ({
-      type: 'session' as const,
-      label: s.name,
-      target: s.username ? `${s.username}@${s.hostname || 'localhost'}:${s.port || 22}` : `${s.hostname || 'localhost'}:${s.port || 22}`,
-      subtext: `${s.protocol} - ${s.hostname || 'localhost'}:${s.port || 22}`,
-    }));
+    .map(s => {
+      const { hostname, port } = tabTargetOf(s); // a serial session's line
+      return {
+        type: 'session' as const,
+        label: s.name,
+        target: s.name,
+        subtext: `${s.protocol} - ${hostname || 'no host'}${port ? `:${port}` : ''}`,
+        session: s,
+      };
+    });
 
   const historySuggestions = history
     .filter(h => !q || h.toLowerCase().includes(q))
@@ -173,6 +192,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       label: h,
       target: h,
       subtext: 'Recent connection',
+      session: undefined,
     }));
 
   const combinedSuggestions = [...historySuggestions, ...sessionSuggestions];
@@ -328,7 +348,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                 return (
                   <div
                     key={`${item.type}-${item.target}-${idx}`}
-                    onClick={() => executeConnect(item.target)}
+                    onClick={() => pickSuggestion(item)}
                     className={`flex items-center justify-between px-3 py-1.5 cursor-pointer transition ${
                       isSelected
                         ? 'bg-sky-600/30 text-sky-200'

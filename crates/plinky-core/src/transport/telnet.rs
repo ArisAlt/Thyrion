@@ -74,6 +74,11 @@ pub struct NetTarget {
     /// What TTYPE reports: the saved session's own, or PuTTY's default.
     pub term_type: String,
     pub echo: EchoSetting,
+    /// "Return key sends Telnet New Line instead of ^M" (`TelnetRet`).
+    pub newline: bool,
+    /// "Local line editing" (`LocalEdit`, the same three values): a line
+    /// PuTTY edits itself ends in a Telnet New Line whatever `newline` says.
+    pub edit: EchoSetting,
 }
 
 impl NetTarget {
@@ -107,7 +112,7 @@ impl NetTarget {
             if !telnet && s.port_number == 0 {
                 return None;
             }
-            let echo = match s.extra.get("LocalEcho").map(|v| v.trim()) {
+            let setting = |key: &str| match s.extra.get(key).map(|v| v.trim()) {
                 Some("0") => EchoSetting::On,
                 Some("1") => EchoSetting::Off,
                 _ => EchoSetting::Auto,
@@ -118,7 +123,9 @@ impl NetTarget {
                 port: if s.port_number == 0 { 23 } else { s.port_number },
                 telnet,
                 term_type: term_type.to_string(),
-                echo,
+                echo: setting("LocalEcho"),
+                newline: s.extra.get("TelnetRet").is_none_or(|v| v.trim() != "0"),
+                edit: setting("LocalEdit"),
             });
         }
         let t = explicit?;
@@ -127,7 +134,15 @@ impl NetTarget {
             TargetProtocol::Raw => false,
             TargetProtocol::Ssh => return None,
         };
-        Some(Self { host: t.hostname.clone(), port: t.port, telnet, term_type: "xterm".into(), echo: EchoSetting::Auto })
+        Some(Self {
+            host: t.hostname.clone(),
+            port: t.port,
+            telnet,
+            term_type: "xterm".into(),
+            echo: EchoSetting::Auto,
+            newline: true,
+            edit: EchoSetting::Auto,
+        })
     }
 }
 
@@ -346,7 +361,8 @@ impl Telnet {
 ///
 /// Enter is CR LF, as PuTTY sends it: on telnet, "Return key sends Telnet
 /// New Line" (on by default); on raw, PuTTY's local line editing ends the
-/// line that way. A CR LF already there is one Enter, also across writes.
+/// line that way. With that setting off it is a plain ^M, which telnet
+/// writes as CR NUL. A CR LF already there is one Enter, also across writes.
 /// On telnet a 255 is data and goes doubled (RFC 854).
 #[derive(Debug, Default)]
 struct Encoder {
@@ -354,14 +370,14 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn encode(&mut self, typed: &[u8], telnet: bool) -> Vec<u8> {
+    fn encode(&mut self, typed: &[u8], telnet: bool, newline: bool) -> Vec<u8> {
         let mut out = Vec::with_capacity(typed.len() + 4);
         for &b in typed {
             let after_cr = std::mem::take(&mut self.after_cr);
             match b {
                 b'\n' if after_cr => {}
                 b'\r' => {
-                    out.extend_from_slice(b"\r\n");
+                    out.extend_from_slice(if telnet && !newline { b"\r\0" } else { b"\r\n" });
                     self.after_cr = true;
                 }
                 IAC if telnet => out.extend_from_slice(&[IAC, IAC]),
@@ -407,6 +423,8 @@ impl Output {
 pub struct NetTransport {
     telnet: bool,
     echo: EchoSetting,
+    newline: bool,
+    edit: EchoSetting,
     protocol: Option<Arc<Mutex<Telnet>>>,
     writer_tx: std_mpsc::Sender<Vec<u8>>,
     socket: Arc<Mutex<Option<TcpStream>>>,
@@ -545,6 +563,8 @@ impl NetTransport {
         Self {
             telnet: target.telnet,
             echo: target.echo,
+            newline: target.newline,
+            edit: target.edit,
             protocol,
             writer_tx,
             socket,
@@ -556,11 +576,12 @@ impl NetTransport {
         }
     }
 
-    fn echoes_locally(&self) -> bool {
-        match self.echo {
+    /// PuTTY echoes, and edits the line, until a telnet server says it will
+    /// echo; on raw always.
+    fn locally(&self, setting: EchoSetting) -> bool {
+        match setting {
             EchoSetting::On => true,
             EchoSetting::Off => false,
-            // PuTTY echoes until a telnet server says it will; raw always.
             EchoSetting::Auto => !self.protocol.as_ref().is_some_and(|p| p.lock().unwrap().server_echoes()),
         }
     }
@@ -571,10 +592,11 @@ impl Transport for NetTransport {
         if !self.alive.load(Ordering::Relaxed) {
             return Err(PlinkyError::ProcessError("The connection is closed".into()));
         }
-        if self.echoes_locally() {
+        if self.locally(self.echo) {
             self.output.send(self.local_echo.echo(data));
         }
-        let wire = self.encoder.encode(data, self.telnet);
+        let newline = self.newline || self.locally(self.edit);
+        let wire = self.encoder.encode(data, self.telnet, newline);
         self.writer_tx
             .send(wire)
             .map_err(|_| PlinkyError::ProcessError("The connection is closed".into()))
@@ -701,13 +723,33 @@ mod tests {
     #[test]
     fn enter_goes_as_crlf_once_and_255_is_doubled_on_telnet_only() {
         let mut e = Encoder::default();
-        assert_eq!(e.encode(b"show vlan\r", true), b"show vlan\r\n");
+        assert_eq!(e.encode(b"show vlan\r", true, true), b"show vlan\r\n");
         // The LF of a CR LF that arrives in the next write is the same Enter.
-        assert_eq!(e.encode(b"\nx", true), b"x");
-        assert_eq!(e.encode(b"a\r\nb", true), b"a\r\nb");
-        assert_eq!(e.encode(&[0x03, 0x1a, 0x7f], true), vec![0x03, 0x1a, 0x7f], "control keys go as typed");
-        assert_eq!(e.encode(&[IAC], true), vec![IAC, IAC]);
-        assert_eq!(e.encode(&[IAC], false), vec![IAC]);
+        assert_eq!(e.encode(b"\nx", true, true), b"x");
+        assert_eq!(e.encode(b"a\r\nb", true, true), b"a\r\nb");
+        assert_eq!(e.encode(&[0x03, 0x1a, 0x7f], true, true), vec![0x03, 0x1a, 0x7f], "control keys go as typed");
+        assert_eq!(e.encode(&[IAC], true, true), vec![IAC, IAC]);
+        assert_eq!(e.encode(&[IAC], false, true), vec![IAC]);
+    }
+
+    #[test]
+    fn with_telnet_new_line_off_enter_is_a_plain_cr() {
+        // PuTTY with TelnetRet=0: a device that takes the LF for a second
+        // Enter answered its next prompt with an empty line.
+        let mut e = Encoder::default();
+        assert_eq!(e.encode(b"admin\r", true, false), b"admin\r\0");
+        assert_eq!(e.encode(b"\nx\r\ny", true, false), b"x\r\0y", "a CR LF is still one Enter");
+        assert_eq!(e.encode(b"a\r", false, false), b"a\r\n", "raw has no such setting");
+    }
+
+    #[test]
+    fn the_new_line_and_line_editing_settings_come_from_the_saved_session() {
+        let t = |extra: &[(&str, &str)]| NetTarget::for_session(Some(&saved("telnet", extra)), None).unwrap();
+        assert!(t(&[]).newline, "PuTTY's default");
+        assert!(t(&[("TelnetRet", "1")]).newline);
+        assert!(!t(&[("TelnetRet", "0")]).newline);
+        assert_eq!(t(&[("LocalEdit", "0")]).edit, EchoSetting::On);
+        assert_eq!(t(&[]).edit, EchoSetting::Auto);
     }
 
     fn saved(protocol: &str, extra: &[(&str, &str)]) -> putty_compat::sessions::PuttySession {

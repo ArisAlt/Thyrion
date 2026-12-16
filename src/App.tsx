@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { PuttySession, TerminalTab, SyncChannel, SplitLayoutMode } from './types/session';
-import { listPuttySessions, writePuttySession, savePuttySession, writeTerminalInput, closeTerminalSession, SHOW_HOST_KEYS_EVENT, takeOpenRequests, listenOpenRequests, startSessionInBackground, OpenRequest, listenSessionConnected, isSessionConnected, listenSessionEnded, isSessionEnded, setSessionLocked } from './services/tauriBridge';
+import { listPuttySessions, writePuttySession, savePuttySession, writeTerminalInput, closeTerminalSession, SHOW_HOST_KEYS_EVENT, takeOpenRequests, listenOpenRequests, OpenRequest, listenSessionConnected, listenSessionLive, listenScriptStarted, listenScriptEnded, isSessionConnected, listenSessionEnded, isSessionEnded, setSessionLocked } from './services/tauriBridge';
 import { tabColorHex, TAB_COLORS } from './services/tabColors';
 import { newId } from './services/ids';
 import { tabForOpenRequest, throttle } from './services/cliOpen';
@@ -18,6 +18,9 @@ import { DEFAULT_TERMINAL_FONT, loadTerminalFont } from './themes/fonts';
 import { ConfirmHost } from './components/common/ConfirmHost';
 import { PasteConfirmHost } from './components/common/PasteConfirmHost';
 import { askConfirm } from './services/confirm';
+import { SESSION_SAVED_EVENT, SessionSavedDetail } from './services/appEvents';
+import { applySavedToHidden, reconnectIfHidden, setHiddenTabsHost, startHidden } from './services/hiddenTabs';
+import { connectionIsLive, connectionStarts, forgetTabRuntime, setTabScript } from './services/tabRuntime';
 import { appShortcut, AppShortcut } from './services/shortcuts';
 import { TooltipHost } from './components/common/TooltipHost';
 import { SyncBroadcastBar } from './components/sync/SyncBroadcastBar';
@@ -53,6 +56,9 @@ export const App: React.FC = () => {
   // to a strip at the left edge (SidebarDock), both remembered.
   const dock = useSidebarDock();
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
+  // The tabs as they are now, for events and timers outside a render.
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
   // Console tabs from the command line (T-020) open only after startup has
   // restored the saved layout, which replaces the tab list.
   const [startupDone, setStartupDone] = useState(false);
@@ -221,7 +227,9 @@ export const App: React.FC = () => {
         title: t.title,
         sessionName: t.sessionName,
         syncChannel: t.syncChannel,
-        status: opensAtStartup(t.protocol) ? 'live' : 'disconnected',
+        // Not connected until it is shown: one behind the front tab said it
+        // was live, and a broadcast counted it, with no session at all.
+        status: 'disconnected',
         ...(opensAtStartup(t.protocol) ? {} : { deferConnect: true }),
         restoredAtStartup: true,
         freeTypeMode: false,
@@ -248,13 +256,24 @@ export const App: React.FC = () => {
   // behind it has no view yet, so it is marked here. Without this, after
   // GNS3's "console to all nodes" every tab but the front one kept its
   // "connecting" spinner although connected, until clicked (e2e suite). SSH
-  // is not ready until its login is over, which only its view can tell.
+  // is not ready until its login is over (markLive).
   const markConnected = (id: string) => {
+    const protocol = tabsRef.current.find(t => t.id === id)?.protocol;
+    if (protocol === 'Telnet' || protocol === 'RAW') connectionIsLive(id);
     setTabs(prev => prev.map(t => (
       t.id === id && t.status === 'connecting' && (t.protocol === 'Telnet' || t.protocol === 'RAW')
         ? { ...t, status: 'live' }
         : t
     )));
+  };
+  // An SSH login that finished, by the backend's word: it is what decides
+  // where a broadcast goes. A tab behind the front one has no view to see
+  // it, and a view may not know the device's prompt.
+  const markLive = (id: string) => {
+    connectionIsLive(id);
+    handleUpdateTab(id, { status: 'live' });
+    // Over in the same moment: its end may have been told first.
+    void isSessionEnded(id).then(ended => { if (ended) markEnded(id); });
   };
   // And one whose session ended is disconnected, wherever it was: refused
   // before connecting (behind the front tab it kept spinning "connecting"),
@@ -263,6 +282,7 @@ export const App: React.FC = () => {
   // "live" with no Reconnect (e2e suite on a Windows runner).
   const markEnded = (id: string) => {
     setTabs(prev => prev.map(t => (t.id === id && t.status !== 'disconnected' ? { ...t, status: 'disconnected' } : t)));
+    void reconnectIfHidden(id);
   };
   useEffect(() => {
     let disposed = false;
@@ -270,7 +290,23 @@ export const App: React.FC = () => {
     const keep = (u: (() => void) | null) => { if (disposed) u?.(); else if (u) unlisten.push(u); };
     void listenSessionConnected(markConnected).then(keep);
     void listenSessionEnded(markEnded).then(keep);
-    return () => { disposed = true; unlisten.forEach(u => u()); };
+    void listenSessionLive(markLive).then(keep);
+    // Which tab runs a script, for its Stop button: it can start or end
+    // while another tab is shown.
+    void listenScriptStarted(e => setTabScript(e.sessionId, e.name)).then(keep);
+    void listenScriptEnded(e => setTabScript(e.sessionId, null)).then(keep);
+    const stopHidden = setHiddenTabsHost({ tabs: () => tabsRef.current, update: handleUpdateTab });
+    const onSaved = (e: Event) => {
+      const d = (e as CustomEvent<SessionSavedDetail>).detail;
+      if (d) void applySavedToHidden(d);
+    };
+    window.addEventListener(SESSION_SAVED_EVENT, onSaved);
+    return () => {
+      disposed = true;
+      unlisten.forEach(u => u());
+      stopHidden();
+      window.removeEventListener(SESSION_SAVED_EVENT, onSaved);
+    };
   }, []);
 
   // One tab per console asked for on the command line (T-020). All but the
@@ -286,13 +322,11 @@ export const App: React.FC = () => {
     // shown tab in its own view, the others in the background. A start that
     // fails shows at once; one that connects turns ready (markConnected).
     const shown = newTabs[newTabs.length - 1];
-    newTabs.filter((t, i) => !requests[i].sessionId && t !== shown).forEach(t => {
-      void startSessionInBackground(t).then(started => {
-        if (started) return;
-        setTabs(prev => prev.map(x => (x.id === t.id && x.status === 'connecting' ? { ...x, status: 'disconnected' } : x)));
-      });
-    });
     setTabs(prev => [...prev, ...newTabs]);
+    newTabs.forEach((t, i) => {
+      if (requests[i].sessionId) connectionStarts(t.id, t.protocol);
+      else if (t !== shown) void startHidden(t);
+    });
     // A session the backend started may have connected, or been refused,
     // before its tab existed: the event found nothing to mark.
     newTabs.filter((_, i) => requests[i].sessionId).forEach(t => {
@@ -355,6 +389,32 @@ export const App: React.FC = () => {
 
     setTabs(prev => [...prev, newTab]);
     setActiveTabId(newTab.id);
+    setActiveView('sessions');
+  };
+
+  // "Connect all": each in a tab of its own, the last one shown. Only a
+  // shown tab has a view, and the view is what starts a session: the others
+  // sat at "connecting", with no session, until each was clicked.
+  const handleConnectAll = (list: PuttySession[]) => {
+    if (list.length === 0) return;
+    const newTabs = list.map((session): TerminalTab => {
+      const open = tabs.filter(t => t.sessionName === session.name).length;
+      recordRecentSession(session.name);
+      return {
+        id: newId('tab'),
+        title: open > 0 ? `${session.name} (${open + 1})` : session.name,
+        sessionName: session.name,
+        syncChannel: 'none',
+        status: 'connecting',
+        freeTypeMode: false,
+        activeHighlighting: true,
+        ...tabTargetOf(session),
+      };
+    });
+    setRecentNames(getRecentSessions());
+    setTabs(prev => [...prev, ...newTabs]);
+    newTabs.slice(0, -1).forEach(t => { void startHidden(t); });
+    setActiveTabId(newTabs[newTabs.length - 1].id);
     setActiveView('sessions');
   };
 
@@ -462,6 +522,7 @@ export const App: React.FC = () => {
     // Closing a tab is the only thing that ends its backend session --
     // TerminalView unmounting (tab switch, split re-render) just detaches.
     closeTerminalSession(id);
+    forgetTabRuntime(id);
     const remaining = tabs.filter(t => t.id !== id);
     setTabs(remaining);
     if (activeTabId === id) {
@@ -583,11 +644,8 @@ export const App: React.FC = () => {
 
   const handleExecuteSnippet = (command: string) => {
     if (!activeTabId) return;
-    writeTerminalInput(activeTabId, new TextEncoder().encode(command));
-    // The click left the keyboard on the snippet chip (or the parameters
-    // dialog), so a snippet sent without a newline, or one that asks
-    // "[y/N]", needed a click back into the terminal before Enter worked.
-    terminalManager.focusTerminal(activeTabId);
+    if (terminalManager.runSnippet(activeTabId, command)) return;
+    writeTerminalInput(activeTabId, new TextEncoder().encode(command.replace(/\r\n|\n/g, '\r')));
   };
 
   const activeTab = tabs.find(t => t.id === activeTabId) || tabs[0];
@@ -753,6 +811,7 @@ export const App: React.FC = () => {
       {/* Top Application Title & Navigation */}
       <TitleBar
         onQuickConnect={handleQuickConnect}
+        onOpenSession={(s) => handleConnectSession(s, true)}
         onNewSession={() => setIsNewSessionOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         activeView={activeView}
@@ -769,6 +828,7 @@ export const App: React.FC = () => {
             tabs={tabs}
             activeTabId={activeTabId}
             onConnectSession={handleConnectSession}
+            onConnectAll={handleConnectAll}
             onOpenSftp={handleOpenSftp}
             onCreateSession={(folder) => { setNewSessionFolder(folder); setIsNewSessionOpen(true); }}
             onEditSession={handleEditSession}

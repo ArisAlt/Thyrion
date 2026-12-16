@@ -208,4 +208,25 @@ describe('copying a vault password', () => {
     expect(screen.queryByText('old-pass')).toBeNull();
     write.mockRestore();
   });
+
+  it('refuses a new credential under a name the vault already has', async () => {
+    // It was written over: the login, the enable password and the notes of
+    // the entry there were gone, with nothing said.
+    vi.mocked(vaultIsUnlocked).mockResolvedValue(true);
+    vi.mocked(vaultListEntriesMeta).mockResolvedValue([
+      { id: 'session:Core-SW', has_login_secret: true, has_enable_secret: true, created_at: 1, updated_at: 1 } as any,
+    ]);
+    vi.mocked(vaultSetEntry).mockClear();
+    render(<VaultManager onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Credential' }));
+    const key = screen.getByPlaceholderText(/session:prod-web/);
+    fireEvent.change(key, { target: { value: ' session:Core-SW ' } });
+    fireEvent.change(screen.getByPlaceholderText('Enter secret...'), { target: { value: 'n3w' } });
+    fireEvent.submit(key.closest('form')!);
+    expect(await screen.findByText(/already a credential named 'session:Core-SW'/)).toBeDefined();
+    expect(vaultSetEntry).not.toHaveBeenCalled();
+    fireEvent.change(key, { target: { value: 'session:Core-SW2' } });
+    fireEvent.submit(key.closest('form')!);
+    await waitFor(() => expect(vaultSetEntry).toHaveBeenCalledTimes(1));
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { vaultKeyCandidates, vaultEntryOf, sessionsUsingVaultEntry } from '../services/vaultKeys';
+import { vaultKeyToWrite, vaultKeyCandidates, vaultEntryOf, sessionsUsingVaultEntry } from '../services/vaultKeys';
 
 const session = (name: string, hostname: string, username?: string, extra: Record<string, string> = {}) =>
   ({ name, hostname, port: 22, protocol: 'SSH', username, extra } as any);
@@ -37,5 +37,22 @@ describe('which sessions use an entry', () => {
     const linkedElsewhere = session('R9 B', '192.0.2.9', undefined, { PlinkyVaultKey: 'shared-console' });
     expect(sessionsUsingVaultEntry('192.0.2.9', [editing, linkedElsewhere], entries, 'R9 console')).toEqual([]);
     expect(sessionsUsingVaultEntry('shared-console', [editing, linkedElsewhere], entries, 'R9 console')).toEqual(['R9 B']);
+  });
+});
+
+describe('the entry the session editor writes a password to', () => {
+  const copy = { sessionName: 'R2', editing: 'R1', savedKey: 'session:R1', changes: true };
+
+  it('is its own for a session saved under a new name: the old one keeps its password', () => {
+    expect(vaultKeyToWrite({ ...copy, typedKey: 'session:R1' })).toBe('session:R2');
+    expect(vaultKeyToWrite({ ...copy, typedKey: 'shared', savedKey: 'shared' })).toBe('session:R2');
+  });
+  it('stays shared when nothing is changed, and is the typed one when the user picks another', () => {
+    expect(vaultKeyToWrite({ ...copy, typedKey: 'shared', savedKey: 'shared', changes: false })).toBe('shared');
+    expect(vaultKeyToWrite({ ...copy, typedKey: 'lab-admin' })).toBe('lab-admin');
+  });
+  it('is the typed one, or its own when empty, for a session that keeps its name', () => {
+    expect(vaultKeyToWrite({ ...copy, sessionName: 'R1', typedKey: 'session:R1' })).toBe('session:R1');
+    expect(vaultKeyToWrite({ typedKey: ' ', sessionName: 'R3', savedKey: null, changes: true })).toBe('session:R3');
   });
 });

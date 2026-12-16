@@ -166,6 +166,7 @@ impl OutputReader {
                 forwarded
             }
             PreAuthAction::TransitionToLive(bytes) => {
+                let _ = self.registry.live_tx.send(self.id.clone());
                 let forwarded = sent(bytes.clone());
                 // plink pauses at "Press Return to begin session." right after
                 // the login: not a question, a "press any key". Answered here

@@ -54,6 +54,27 @@ describe('network-device automation helpers', () => {
     expect(isCommandSubmission(recalled!.line, 'Password: ')).toBe(false);
   });
 
+  it('a username the device echoes back is still part of logging in', () => {
+    // By the Enter the output reads "Username: admin". Taken for a command,
+    // it ended the automatic login, and the password was never sent.
+    expect(isCommandSubmission('admin', '\r\nUser Access Verification\r\n\r\nUsername: admin')).toBe(false);
+    expect(isCommandSubmission('root', 'debian login: root')).toBe(false);
+    expect(isCommandSubmission(UNKNOWN_LINE, 'Username: adm')).toBe(false);
+    // Those words in a command, or in a line above, are not a login.
+    expect(isCommandSubmission('show login: x', 'Router#show login: x')).toBe(true);
+    expect(isCommandSubmission('ssh 10.0.0.2', 'Last login: Tue Dec 15\r\nops@jump:~$ ssh 10.0.0.2')).toBe(true);
+    expect(isCommandSubmission('ssh 10.0.0.2', 'Username: admin\r\nRouter>ssh 10.0.0.2')).toBe(true);
+  });
+
+  it('what the terminal answers by itself is not typing', () => {
+    for (const report of ['\x1b[?1;2c', '\x1b[24;80R', '\x1b[0n', '\x1b[I', '\x1b[O', '\x1b]11;rgb:0000/0000/0000\x1b\\', '\x1b[?62;22c\x1b[5;1R']) {
+      expect(type(['e', 'n', report, '\r']).submitted?.line).toBe('en');
+      expect(type([report, '\r']).submitted?.line).toBe(''); // only wakes the console
+    }
+    // Arrows, and F3 with Shift, are keys.
+    for (const key of ['\x1b[A', '\x1bOA', '\x1b[1;2R']) expect(type([key, '\r']).submitted?.line).toBe(UNKNOWN_LINE);
+  });
+
   it('recognises privilege commands, not look-alikes', () => {
     for (const ok of ['enable', 'en', 'ENABLE', 'enable 15', ' ena ', 'super', 'super 3']) {
       expect(isPrivilegeCommand(ok)).toBe(true);

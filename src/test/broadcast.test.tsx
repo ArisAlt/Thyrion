@@ -111,6 +111,13 @@ describe('the broadcast bar', () => {
     return input as HTMLInputElement;
   };
 
+  it('a locked session is not counted: the backend refuses its input', async () => {
+    send.mockResolvedValue(['tab-1']);
+    render(<SyncBroadcastBar tabs={[live('tab-1'), { ...live('tab-2'), locked: true }]} />);
+    type('show clock'); // one session: no second Enter asked
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  });
+
   it('announces the recipients the backend reports and says how many', async () => {
     send.mockResolvedValue(['tab-1', 'tab-2']);
     const heard = vi.fn();
