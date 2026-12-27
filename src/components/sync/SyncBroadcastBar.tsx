@@ -41,7 +41,12 @@ export const SyncBroadcastBar: React.FC<SyncBroadcastBarProps> = ({ tabs }) => {
   ).length;
 
   const executeBroadcast = async (cmd: string) => {
-    const formatted = cmd.endsWith('\n') ? cmd : `${cmd}\n`;
+    // Each line ends in Enter, a CR, as typed keys and snippets do (PuTTY's
+    // Return). A bare LF went out, and the CR LF of a pasted script was two
+    // Enters; a telnet session's "Return sends Telnet New Line" only acts
+    // on a CR.
+    const lines = cmd.replace(/\r\n|\r|\n/g, '\r');
+    const formatted = lines.endsWith('\r') ? lines : `${lines}\r`;
     const data = new TextEncoder().encode(formatted);
     broadcastHistory.push(cmd);
 

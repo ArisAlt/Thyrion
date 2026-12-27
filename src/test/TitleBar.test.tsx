@@ -190,4 +190,24 @@ describe('TitleBar Component - Quick Connect History & Auto-Complete', () => {
     expect(onOpenSession).toHaveBeenCalledTimes(2);
     expect(onQuickConnect).not.toHaveBeenCalled();
   });
+
+  it("opens a saved session whose name is typed in full, without picking it", () => {
+    const onQuickConnect = vi.fn();
+    const onOpenSession = vi.fn();
+    render(
+      <TitleBar onQuickConnect={onQuickConnect} onOpenSession={onOpenSession} onNewSession={vi.fn()}
+        activeView="sessions" setActiveView={vi.fn()} sessions={mockSessions} />
+    );
+    const input = screen.getByLabelText('Quick connect');
+    for (const typed of ['Bastion Jump', 'bastion jump ']) {
+      fireEvent.change(input, { target: { value: typed } });
+      fireEvent.submit(input.closest('form')!);
+    }
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
+    expect(onOpenSession).toHaveBeenCalledWith(mockSessions[1]);
+    // A name no session has is still a host.
+    fireEvent.change(input, { target: { value: 'Bastion' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(onQuickConnect).toHaveBeenCalledWith('Bastion', 22, undefined);
+  });
 });

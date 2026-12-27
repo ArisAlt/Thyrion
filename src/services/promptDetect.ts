@@ -5,7 +5,9 @@
  * Cisco IOS asks for the enable secret with a bare "Password:" right after
  * the user types `enable` at a ">" prompt. Matching only "Enable
  * password:" meant IOS was offered the login password at its enable
- * prompt. Looking at the line before the prompt tells the two apart.
+ * prompt. Looking at the line before the prompt tells the two apart: any
+ * privilege command at a `>` prompt, a level included (`enable 15`), and
+ * Huawei's `super` at `<HUAWEI>`.
  */
 export function classifyPasswordPrompt(recent: string): 'login' | 'enable' | null {
   const tail = recent.replace(/\r/g, '');
@@ -13,7 +15,7 @@ export function classifyPasswordPrompt(recent: string): 'login' | 'enable' | nul
   if (/enable\s+password:\s*$/i.test(tail)) return 'enable';
   // "Switch>enable" / "Switch>en" (IOS accepts any prefix of "enable"),
   // echoed on the line just before "Password:".
-  if (/>\s*en(?:a|ab|abl|able)?\s*\n+\s*password:\s*$/i.test(tail)) return 'enable';
+  if (/>\s*(?:en|ena|enab|enabl|enable|super)(?:\s+\d+)?\s*\n+\s*password:\s*$/i.test(tail)) return 'enable';
   return 'login';
 }
 

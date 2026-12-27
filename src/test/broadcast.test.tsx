@@ -126,7 +126,7 @@ describe('the broadcast bar', () => {
     type('show clock');
     type('show clock'); // every live session: the second Enter sends
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Sent to 2 sessions'));
-    expect(send).toHaveBeenCalledWith('all', new TextEncoder().encode('show clock\n'));
+    expect(send).toHaveBeenCalledWith('all', new TextEncoder().encode('show clock\r'));
     expect((heard.mock.calls[0][0] as CustomEvent).detail).toEqual({ ids: ['tab-1', 'tab-2'] });
     window.removeEventListener(BROADCAST_SENT_EVENT, heard);
   });
@@ -198,6 +198,16 @@ describe('the broadcast bar', () => {
     expect(screen.getByText('Multi-line broadcast')).toBeTruthy();
     expect(screen.getByText(/2 lines will run/)).toBeTruthy();
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('every line of a script ends in Enter, as typed keys do', async () => {
+    send.mockResolvedValue(['tab-1']);
+    render(<SyncBroadcastBar tabs={ONE} />);
+    const input = screen.getByLabelText('Broadcast command');
+    fireEvent.paste(input, { clipboardData: { getData: () => 'conf t\r\nhostname R1\nend' } });
+    fireEvent.click(screen.getByRole('button', { name: /Send 3 lines/ }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(new TextDecoder().decode(send.mock.calls[0][1])).toBe('conf t\rhostname R1\rend\r');
   });
 
   it('a paste with one line and a trailing newline is not a script', () => {
