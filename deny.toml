@@ -31,6 +31,14 @@ ignore = [
     "RUSTSEC-2026-0370", # zvariant
     "RUSTSEC-2026-0371", # zbus_names
     "RUSTSEC-2026-0372", # zvariant_derive
+    # zbus 5 stops reading a connection at a header field it doesn't know;
+    # fixed only in zbus 6.9. The same two plugins pin zbus ^5.9 (opener
+    # 2.5.5, single-instance 2.4.5, the newest outside the 3.0 alphas;
+    # checked 2026-12-27). Thyrion talks only to the user's own session bus
+    # (opening links, the single-instance name), not the system bus, so
+    # only the user's own programs can send it such a message. Drop this
+    # with the three above.
+    "RUSTSEC-2026-0724", # zbus
     # pin-utils: unmaintained (archived 2026-10-01), no fix published. It
     # comes from nix 0.25, which portable-pty 0.8.1 requires; drop this when
     # portable-pty moves to a newer nix.
