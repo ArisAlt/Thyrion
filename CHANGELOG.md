@@ -4,6 +4,21 @@ What changed in each Thyrion release, newest first. Each version's section
 is also the notes on its page under
 [Releases](https://github.com/ArisAlt/Thyrion/releases).
 
+## v0.2.23
+
+**Fixed**
+
+- **"Send password" offers the enable password after `enable 15`.** An
+  enable with a privilege level (`enable 15`, `en 15`), or Huawei's `super`,
+  was taken for a login prompt, and the chip sent the login password to it.
+- **The broadcast bar ends each line with Enter, as PuTTY does.** It sent a
+  line feed instead: a pasted script went out with two Enters a line on some
+  devices, and a telnet session's "Return key sends Telnet New Line" setting
+  wasn't followed.
+- **Quick Connect opens a saved session whose name you type in full.** Typed
+  and Enter, without picking it from the list, it was dialled by SSH as a
+  host of that name.
+
 ## v0.2.22
 
 **Fixed**

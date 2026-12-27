@@ -16,6 +16,19 @@ describe('classifyPasswordPrompt', () => {
     expect(classifyPasswordPrompt('Enable password: ')).toBe('enable');
   });
 
+  it('and the enable prompt of a privilege level, or of Huawei\'s super', () => {
+    // These were read as a login prompt: "Send password" sent the login
+    // password to the enable prompt.
+    for (const typed of ['enable 15', 'en 15', 'ENABLE 2']) {
+      expect(classifyPasswordPrompt(`Switch>${typed}\r\nPassword: `)).toBe('enable');
+    }
+    expect(classifyPasswordPrompt('<HUAWEI>super\r\nPassword:')).toBe('enable');
+    expect(classifyPasswordPrompt('<HUAWEI>super 3\r\nPassword:')).toBe('enable');
+    // A command that only starts like one is not.
+    expect(classifyPasswordPrompt('Switch>ssh -l admin 10.0.0.2\r\nPassword: ')).toBe('login');
+    expect(classifyPasswordPrompt('Switch>enable15x\r\nPassword: ')).toBe('login');
+  });
+
   it('is not fooled by a Password: that has scrolled past', () => {
     expect(classifyPasswordPrompt('Password:\r\nLast login: Thu\r\nuser@host:~$ ')).toBeNull();
     expect(classifyPasswordPrompt('Switch#')).toBeNull();

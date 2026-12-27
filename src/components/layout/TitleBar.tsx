@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { PuttySession } from '../../types/session';
 import { detectPutty } from '../../services/tauriBridge';
-import { tabTargetOf } from '../../services/tabUpdate';
+import { sameSessionName, tabTargetOf } from '../../services/tabUpdate';
 import { 
   Terminal, 
   Plus, 
@@ -106,8 +106,17 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     return () => window.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
-  const executeConnect = (rawTarget: string) => {
+  const executeConnect = (rawTarget: string): void => {
     if (!rawTarget.trim()) return;
+    // A saved session's name opens that session, as `plink R1` loads it:
+    // typed in full and Enter, or picked from the history, it was dialled
+    // by SSH as a host of that name.
+    const named = sessions.find(s => s.name === rawTarget.trim())
+      ?? sessions.find(s => sameSessionName(s.name, rawTarget.trim()));
+    if (named) {
+      pickSuggestion({ target: named.name, session: named });
+      return;
+    }
     saveHistoryItem(rawTarget.trim());
 
     let target = rawTarget.trim();
@@ -146,8 +155,11 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   // A saved session connects with its own protocol, line, key, jump host and
   // vault entry. Its host:port was dialled by SSH instead, so a telnet
   // console got an SSH connection and a serial one went to "localhost".
-  const pickSuggestion = (item: { target: string; session?: PuttySession }) => {
-    if (!item.session) return executeConnect(item.target);
+  const pickSuggestion = (item: { target: string; session?: PuttySession }): void => {
+    if (!item.session) {
+      executeConnect(item.target);
+      return;
+    }
     onOpenSession(item.session);
     setQuickHost('');
     setIsDropdownOpen(false);
