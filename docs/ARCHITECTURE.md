@@ -83,7 +83,7 @@ references are to that code and drift as it changes; the names don't.
 
 | What | Where |
 |---|---|
-| Sessions | PuTTY's store (`~/.putty/sessions` files, or HKCU\Software\SimonTatham\PuTTY) |
+| Sessions | PuTTY's store (`sessions` files in `~/.config/putty` or `~/.putty`, as PuTTY picks, or HKCU\Software\SimonTatham\PuTTY) |
 | Thyrion's own per-session settings | `Plinky*` keys in that same session (PuTTY ignores them) |
 | Passwords | the vault file (Argon2 + AES-GCM, magic "PLKV") |
 | UI settings, layout, snippets, folder order | about 25 `plinky_*` localStorage keys |

@@ -140,7 +140,7 @@ export const HostKeyManager: React.FC<HostKeyManagerProps> = ({ onClose, initial
       {/* Host keys */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-3 text-slate-400 text-xs">
-          <span>{isWindows ? 'From PuTTY’s store in the Windows registry' : 'From PuTTY’s store, ~/.putty/sshhostkeys'}</span>
+          <span>{isWindows ? 'From PuTTY’s store in the Windows registry' : 'From PuTTY’s store, the sshhostkeys file in PuTTY’s folder'}</span>
           <span className="tabular-nums">{count} host {count === 1 ? 'key' : 'keys'}</span>
         </div>
         <div className="relative">

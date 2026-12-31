@@ -129,31 +129,44 @@ pub(crate) fn percent_decode(escaped: &str) -> Vec<u8> {
     out
 }
 
-/// Where PuTTY for Unix keeps saved sessions. PuTTY for Windows has no
-/// sessions directory (and ignores PUTTYDIR): there, [`list_sessions`] and
-/// friends use the registry, and this path is only for the `*_in` file
-/// functions.
+/// PuTTY for Unix's own folder, chosen the way PuTTY's `make_filename`
+/// chooses it: $PUTTYDIR; else `putty` under $XDG_CONFIG_HOME (or
+/// ~/.config) whenever that folder exists -- even when ~/.putty exists
+/// too; else ~/.putty. Thyrion used ~/.config/putty only when
+/// $XDG_CONFIG_HOME was set, which desktops seldom do, so a PuTTY that
+/// kept ~/.config/putty had sessions and host keys Thyrion never saw, and
+/// Thyrion saved where PuTTY doesn't look.
+pub fn putty_dir() -> PathBuf {
+    putty_dir_from(|k| std::env::var(k).ok(), |p| p.is_dir())
+}
+
+pub(crate) fn putty_dir_from(var: impl Fn(&str) -> Option<String>, is_dir: impl Fn(&Path) -> bool) -> PathBuf {
+    if let Some(dir) = var("PUTTYDIR") {
+        return PathBuf::from(dir);
+    }
+    let home = var("HOME").filter(|h| !h.is_empty());
+    let xdg = match var("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        Some(config) => Some(PathBuf::from(config).join("putty")),
+        None => home.as_ref().map(|h| PathBuf::from(h).join(".config").join("putty")),
+    };
+    if let Some(xdg) = xdg.filter(|d| is_dir(d)) {
+        return xdg;
+    }
+    match home {
+        Some(h) => PathBuf::from(h).join(".putty"),
+        None => PathBuf::from(".putty"),
+    }
+}
+
+/// Where PuTTY for Unix keeps saved sessions: $PUTTYSESSIONS, else
+/// `sessions` in [`putty_dir`]. PuTTY for Windows has no sessions
+/// directory (and ignores PUTTYDIR): there, [`list_sessions`] and friends
+/// use the registry, and this path is only for the `*_in` file functions.
 pub fn session_dir() -> PathBuf {
-    // Real PuTTY always reads $PUTTYDIR/sessions/. Falling back to $PUTTYDIR
-    // itself when that subdirectory didn't exist yet meant Thyrion saved
-    // sessions where PuTTY (and plink -load) can't see them.
-    if let Ok(val) = std::env::var("PUTTYDIR") {
-        return PathBuf::from(val).join("sessions");
+    match std::env::var("PUTTYSESSIONS") {
+        Ok(dir) => PathBuf::from(dir),
+        Err(_) => putty_dir().join("sessions"),
     }
-
-    if let Ok(val) = std::env::var("XDG_CONFIG_HOME") {
-        let s = PathBuf::from(val).join("putty").join("sessions");
-        if s.is_dir() {
-            return s;
-        }
-    }
-
-    if let Ok(home) = std::env::var("HOME") {
-        let s = PathBuf::from(home).join(".putty").join("sessions");
-        return s;
-    }
-
-    PathBuf::from(".putty/sessions")
 }
 
 /// The saved sessions plink -load can open: the registry on Windows, the
@@ -493,6 +506,39 @@ pub fn delete_session_in(dir: &Path, name: &str) -> Result<()> {
         return Err(PuttyCompatError::SessionNotFound(name.to_string()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod putty_dir_tests {
+    use super::*;
+
+    fn dir(vars: &[(&str, &str)], dirs: &[&str]) -> PathBuf {
+        putty_dir_from(
+            |k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()),
+            |p| dirs.iter().any(|d| Path::new(d) == p),
+        )
+    }
+
+    #[test]
+    fn the_folder_is_chosen_the_way_putty_chooses_it() {
+        // Checked against plink 0.85 with throwaway HOMEs.
+        let home = [("HOME", "/h")];
+        assert_eq!(dir(&home, &[]), PathBuf::from("/h/.putty"), "nothing there yet");
+        assert_eq!(dir(&home, &["/h/.putty"]), PathBuf::from("/h/.putty"));
+        assert_eq!(dir(&home, &["/h/.config/putty"]), PathBuf::from("/h/.config/putty"), "no XDG_CONFIG_HOME needed");
+        assert_eq!(
+            dir(&home, &["/h/.config/putty", "/h/.putty"]),
+            PathBuf::from("/h/.config/putty"),
+            "~/.config/putty wins over ~/.putty"
+        );
+        let xdg = [("HOME", "/h"), ("XDG_CONFIG_HOME", "/x")];
+        assert_eq!(dir(&xdg, &["/x/putty", "/h/.putty"]), PathBuf::from("/x/putty"));
+        assert_eq!(dir(&xdg, &["/h/.config/putty"]), PathBuf::from("/h/.putty"), "XDG_CONFIG_HOME replaces ~/.config");
+        let empty_xdg = [("HOME", "/h"), ("XDG_CONFIG_HOME", "")];
+        assert_eq!(dir(&empty_xdg, &["/h/.config/putty"]), PathBuf::from("/h/.config/putty"));
+        let puttydir = [("HOME", "/h"), ("PUTTYDIR", "/p")];
+        assert_eq!(dir(&puttydir, &["/h/.config/putty"]), PathBuf::from("/p"));
+    }
 }
 
 #[cfg(test)]
