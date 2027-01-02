@@ -158,7 +158,7 @@ describe("the session's PuTTY keyboard settings", () => {
     // null: what xterm.js sends already.
     expect(fkeys('1')).toEqual(['\x1b[[A', '\x1b[[D', '\x1b[[E', null, null, null]); // Linux
     expect(fkeys('2')).toEqual([null, null, null, null, null, null]); // Xterm R6
-    expect(fkeys('4')).toEqual([null, null, '\x1bOT', '\x1bOU', null, null]); // VT100+
+    expect(fkeys('4')).toEqual([null, null, '\x1bOT', '\x1bOU', '\x1bOZ', '\x1bO[']); // VT100+
     expect(fkeys('5')).toEqual(['\x1b[M', '\x1b[P', '\x1b[Q', '\x1b[R', '\x1b[W', '\x1b[X']); // SCO
   });
 

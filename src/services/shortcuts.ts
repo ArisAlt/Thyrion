@@ -58,10 +58,13 @@ const FUNKY_LINUX = 1, FUNKY_XTERM = 2, FUNKY_VT400 = 3, FUNKY_VT100P = 4, FUNKY
 /** F1 to F12 under ESC[n~: the VT220 numbers, with their gaps. */
 const TILDE_CODES = [11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24];
 
-/** PuTTY's format_function_key for an unmodified F1 to F12. */
+/** PuTTY's format_function_key (terminal/terminal.c) for an unmodified F1
+ *  to F12. */
 function functionKey(n: number, funky: number): string {
   if (funky === FUNKY_SCO) return `\x1b[${'MNOPQRSTUVWX'[n - 1]}`;
-  if (funky === FUNKY_VT100P && n <= 10) return `\x1bO${String.fromCharCode(0x50 + n - 1)}`;
+  // VT100+: ESC O P to ESC O [ for all twelve (PuTTY counts from the
+  // ESC[n~ codes, less their gaps, which comes to the same).
+  if (funky === FUNKY_VT100P) return `\x1bO${String.fromCharCode(0x50 + n - 1)}`;
   if (funky === FUNKY_LINUX && n <= 5) return `\x1b[[${String.fromCharCode(0x41 + n - 1)}`;
   if ((funky === FUNKY_XTERM || funky === FUNKY_XTERM_216) && n <= 4) return `\x1bO${String.fromCharCode(0x50 + n - 1)}`;
   return `\x1b[${TILDE_CODES[n - 1]}~`;
@@ -71,7 +74,8 @@ function functionKey(n: number, funky: number): string {
  *  PgUp 5, PgDn 6. */
 const EDIT_CODES: Record<string, number> = { Home: 1, Insert: 2, Delete: 3, End: 4, PageUp: 5, PageDown: 6 };
 
-/** PuTTY's format_small_keypad_key for an unmodified editing key. */
+/** PuTTY's format_small_keypad_key (terminal/terminal.c) for an
+ *  unmodified editing key. */
 function editKey(code: number, kb: KeyboardSettings): string {
   // VT400 puts the keys where a VT220's Find, Insert, Remove, Select,
   // Prev and Next sit.
