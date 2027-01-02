@@ -32,7 +32,7 @@ PuTTY's Category tree groups its options (`SettingsModal.tsx`); every panel
 stays mounted while hidden, so the e2e tests can still find the `settings-*`
 ids, but they click a panel's tab (`settings-tab-<name>`) before using it.
 
-Thyrion reads and writes PuTTY's own saved sessions (`~/.putty/sessions` or
+Thyrion reads and writes PuTTY's own saved sessions (`~/.config/putty/sessions` if that folder exists, else `~/.putty/sessions`, or
 `PUTTYDIR` on Linux, the registry on Windows) and adds tabs, split layouts, a
 dual-pane file browser, an encrypted credential vault, broadcast input
 channels, command snippets and GNS3 console support.

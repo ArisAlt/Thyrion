@@ -22,11 +22,16 @@ pub struct SftpFileEntry {
 /// `-rw-r--r--   1 user     group      342000 Sep 22 20:14 my long file with spaces.txt`
 /// `lrwxrwxrwx   1 user     group          11 Sep 22 20:15 link_target -> real_file`
 pub fn parse_psftp_ls_line(line: &str) -> Option<SftpFileEntry> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() 
-        || trimmed.starts_with("Listing directory") 
-        || trimmed.starts_with("psftp>")
-        || trimmed.starts_with("Remote directory") 
+    // Only the line's end is cut, and only its line break: a name can end
+    // in spaces ("backup "), and trimming them listed a file that Download
+    // and Delete then couldn't find.
+    let line = line.trim_end_matches(['\r', '\n']);
+    let trimmed = line.trim_start();
+    let probe = trimmed.trim_end();
+    if probe.is_empty()
+        || probe.starts_with("Listing directory")
+        || probe.starts_with("psftp>")
+        || probe.starts_with("Remote directory")
     {
         return None;
     }
@@ -36,25 +41,27 @@ pub fn parse_psftp_ls_line(line: &str) -> Option<SftpFileEntry> {
         return None;
     }
 
-    // Find the 9th column (the filename start) using token boundary scanner
+    // The name starts one character after the 8th column (the time or
+    // year), as `ls -l` and OpenSSH's sftp-server write it: one space, so
+    // a name's own leading spaces are kept too.
     let mut in_token = false;
     let mut token_count = 0;
     let mut filename_start = 0;
 
     for (idx, ch) in trimmed.char_indices() {
         if ch.is_whitespace() {
+            if in_token && token_count == 8 {
+                filename_start = idx + ch.len_utf8();
+                break;
+            }
             in_token = false;
         } else if !in_token {
             in_token = true;
             token_count += 1;
-            if token_count == 9 {
-                filename_start = idx;
-                break;
-            }
         }
     }
 
-    if token_count < 9 || filename_start == 0 {
+    if token_count < 8 || filename_start == 0 {
         return None;
     }
 
@@ -76,12 +83,11 @@ pub fn parse_psftp_ls_line(line: &str) -> Option<SftpFileEntry> {
     let size = parts[4].parse::<u64>().unwrap_or(0);
     let modified = format!("{} {} {}", parts[5], parts[6], parts[7]);
 
-    let mut name = trimmed[filename_start..].trim();
-    if name.is_empty() || name == "." || name == ".." {
+    let mut name = &trimmed[filename_start..];
+    if name.trim().is_empty() || name == "." || name == ".." {
         return None;
     }
 
-    // Security check: reject filenames containing control characters or newlines
     if name.chars().any(|c| c.is_control()) {
         return None;
     }
@@ -89,7 +95,7 @@ pub fn parse_psftp_ls_line(line: &str) -> Option<SftpFileEntry> {
     // In case of symlinks, psftp may show `symlink -> target` or just `symlink`
     if is_symlink && name.contains(" -> ") {
         if let Some((link_name, _)) = name.split_once(" -> ") {
-            name = link_name.trim();
+            name = link_name;
         }
     }
 
@@ -158,6 +164,15 @@ drwxr-xr-x   3 user group    4096 Sep 22 20:16 Project Alpha (Staging)
 
         assert_eq!(files[2].name, "Project Alpha (Staging)");
         assert!(files[2].is_dir);
+    }
+
+    #[test]
+    fn names_keep_their_own_spaces() {
+        let output = "-rw-r--r--   1 user group  100 Sep 22 20:01 backup \n\
+                      -rw-r--r--   1 user group  100 Aug 15  2023  leading.txt\r\n\
+                      lrwxrwxrwx   1 user group   15 Sep 22 20:15 link  -> /tmp\n";
+        let names: Vec<String> = parse_psftp_ls_output(output).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["backup ", " leading.txt", "link "]);
     }
 
     #[test]

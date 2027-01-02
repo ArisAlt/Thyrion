@@ -160,29 +160,15 @@ pub fn remove_host_key_from(path: &Path, key_type: &str, host: &str, port: u16) 
     Ok(true)
 }
 
-/// PuTTY for Unix's host key file. PuTTY for Windows keeps host keys in the
-/// registry instead, which is where [`list_host_keys`] reads them there.
+/// PuTTY for Unix's host key file: $PUTTYSSHHOSTKEYS, else `sshhostkeys`
+/// in PuTTY's folder ([`crate::sessions::putty_dir`]), whether or not the
+/// file exists yet. PuTTY for Windows keeps host keys in the registry
+/// instead, which is where [`list_host_keys`] reads them there.
 pub fn hostkeys_path() -> PathBuf {
-    if let Ok(val) = std::env::var("PUTTYDIR") {
-        let p = PathBuf::from(val);
-        let s = p.join("sshhostkeys");
-        if s.is_file() {
-            return s;
-        }
+    match std::env::var("PUTTYSSHHOSTKEYS") {
+        Ok(file) => PathBuf::from(file),
+        Err(_) => crate::sessions::putty_dir().join("sshhostkeys"),
     }
-
-    if let Ok(val) = std::env::var("XDG_CONFIG_HOME") {
-        let s = PathBuf::from(val).join("putty").join("sshhostkeys");
-        if s.is_file() {
-            return s;
-        }
-    }
-
-    if let Ok(home) = std::env::var("HOME") {
-        return PathBuf::from(home).join(".putty").join("sshhostkeys");
-    }
-
-    PathBuf::from(".putty/sshhostkeys")
 }
 
 pub fn list_host_keys() -> Result<Vec<HostKeyEntry>> {

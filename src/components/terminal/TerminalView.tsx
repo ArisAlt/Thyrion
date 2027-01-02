@@ -73,7 +73,7 @@ import {
   PasteProgressBar, PasswordPromptBar, VaultLockedPromptBar, EnableNoticeBar,
 } from './TerminalStatusBars';
 import { fatalHint, sshBannerHint } from '../../services/fatalHint';
-import { terminalShortcut, keySequenceFor } from '../../services/shortcuts';
+import { terminalShortcut, keySequenceFor, keyboardSettingsFrom, PUTTY_KEYBOARD } from '../../services/shortcuts';
 import { writeClipboard, copiedText } from '../../services/clipboard';
 import { DEFAULT_TERMINAL_FONT, loadTerminalFont } from '../../themes/fonts';
 
@@ -346,6 +346,8 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   // ended while another tab was shown counts too.
   const runningScript = useTabScript(tab.id);
   const autoReconnectRef = useRef(false);
+  // The session's PuTTY keyboard settings: Backspace, Home/End, F-keys.
+  const keyboardRef = useRef(PUTTY_KEYBOARD);
   /** The saved session has been read: autoReconnectRef is known. */
   const savedReadRef = useRef<Promise<void>>(Promise.resolve());
   /** Whether the tab has a session is known: until then a restored tab,
@@ -365,6 +367,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         if (!active) return;
         pasteDelayRef.current = pasteLineDelayFrom(s?.extra);
         autoReconnectRef.current = s?.extra?.PlinkyAutoReconnect === '1';
+        keyboardRef.current = keyboardSettingsFrom(s?.extra);
         applyLook(sessionLookFrom(s?.extra));
       })
       .catch(() => {});
@@ -937,7 +940,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     // which would otherwise arrive as a second, unconfirmed one. Copy with
     // nothing selected does nothing -- it must not reach the device as ^C.
     term.attachCustomKeyEventHandler((e) => {
-      const sequence = keySequenceFor(e, isLocalSession);
+      const sequence = keySequenceFor(e, isLocalSession ? null : keyboardRef.current);
       if (sequence) {
         e.preventDefault();
         if (e.type === 'keydown') term.input(sequence, true);

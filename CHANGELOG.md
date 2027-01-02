@@ -4,6 +4,24 @@ What changed in each Thyrion release, newest first. Each version's section
 is also the notes on its page under
 [Releases](https://github.com/ArisAlt/Thyrion/releases).
 
+## v0.2.24
+
+**Fixed**
+
+- **On Linux, Thyrion uses the same PuTTY folder as PuTTY.** PuTTY keeps
+  its sessions and host keys in `~/.config/putty` whenever that folder
+  exists, and in `~/.putty` only otherwise. Thyrion looked in
+  `~/.config/putty` only when `XDG_CONFIG_HOME` was set, so with such a
+  PuTTY it showed none of its sessions or host keys, and saved where PuTTY
+  doesn't look.
+- **Keys follow the session's PuTTY keyboard settings.** Backspace set to
+  Control-H, rxvt Home and End, and the Linux, Xterm R6, VT400, VT100+ and
+  SCO function key modes were ignored: every session sent PuTTY's default
+  keys. Shift+Backspace now sends the other Backspace, as in PuTTY.
+- **SFTP keeps spaces at the start or end of a file name.** A file called
+  `backup ` was listed as `backup`, and Download or Delete then asked for
+  a file that isn't there.
+
 ## v0.2.23
 
 **Fixed**

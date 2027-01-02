@@ -178,6 +178,9 @@ async fn test_sftp_operations_report_real_success_and_real_failure() {
     PsftpClient::download_file(s, &p(&odd), &p(&got), None, None).await.expect("download");
     assert_eq!(std::fs::read(&got).unwrap(), b"quoted");
 
+    // A name with spaces at both ends lists as itself, and downloads.
+    std::fs::write(remote.join(" spaced "), b"spaces").unwrap();
+
     // Listing, mkdir, rmdir.
     let names: Vec<String> = PsftpClient::list_dir(s, &p(&remote), None, None)
         .await
@@ -186,6 +189,12 @@ async fn test_sftp_operations_report_real_success_and_real_failure() {
         .map(|e| e.name)
         .collect();
     assert!(names.contains(&"up.txt".to_string()) && names.contains(&"we\"ird name.txt".to_string()), "{names:?}");
+    assert!(names.contains(&" spaced ".to_string()), "{names:?}");
+    let spaced = d.join("spaced copy");
+    PsftpClient::download_file(s, &format!("{}/ spaced ", p(&remote)), &p(&spaced), None, None)
+        .await
+        .expect("download a name with edge spaces");
+    assert_eq!(std::fs::read(&spaced).unwrap(), b"spaces");
     let sub = remote.join("sub dir");
     PsftpClient::create_dir(s, &p(&sub), None, None).await.expect("mkdir");
     assert!(sub.is_dir());
